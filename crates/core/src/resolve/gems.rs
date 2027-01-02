@@ -886,58 +886,53 @@ impl crate::TriggerGroup {
     }
 }
 
-pub(super) struct CurseAura<'a> {
+#[derive(Clone, Copy)]
+pub(super) struct MetaAura<'a> {
     pub host: &'a Skill,
-    pub skill: Skill,
-    pub effect: f64,
-    pub radius: f64,
+    pub effect: AuraEffect,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum AuraEffect {
+    Curse { multiplier: f64, radius: f64 },
+    Banner { multiplier: f64, area_penalty: f64 },
 }
 
 impl Bonuses<'_> {
-    pub(super) fn curse_aura<'a>(
+    pub(super) fn meta_aura<'a>(
         &self,
         pack: &'a GamePack,
         (host, level): &(String, u16),
-        target: &Skill,
-    ) -> Option<CurseAura<'a>> {
+        target: &mut std::borrow::Cow<'_, Skill>,
+    ) -> Option<MetaAura<'a>> {
         let owner = pack.primary_skill_set(host)?;
         let support = meta_link(pack, owner, target)?;
-        let id = &support.effect_id;
         let level = self.for_group(host).record(pack, host, 0, *level)?.level;
-        let row = pack.find_skill_level(id, 0, level)?;
-        let mut skill = target.clone();
-        skill
-            .skill_types
-            .extend_from_slice(&support.added_skill_types);
-        Some(CurseAura {
+        let row = pack.find_skill_level(&support.effect_id, 0, level)?;
+        let multiplier = |stat| Some((1. + row.stat(stat)? / 100.).max(0.));
+        let effect = if has_ci(&target.skill_types, "Banner") && has_ci(&target.skill_types, "Buff")
+        {
+            AuraEffect::Banner {
+                multiplier: multiplier("enduring_legacy_aura_effect_+%_final")?,
+                area_penalty: row.stat("enduring_legacy_banner_area_of_effect_+%_final")?,
+            }
+        } else {
+            let effect = AuraEffect::Curse {
+                multiplier: multiplier("support_blasphemy_curse_effect_+%_final")?,
+                radius: row
+                    .stat("active_skill_base_area_of_effect_radius")
+                    .unwrap_or_default(),
+            };
+            target
+                .to_mut()
+                .skill_types
+                .extend_from_slice(&support.added_skill_types);
+            effect
+        };
+        Some(MetaAura {
             host: owner,
-            skill,
-            effect: (1. + row.stat("support_blasphemy_curse_effect_+%_final")? / 100.).max(0.),
-            radius: row
-                .stat("active_skill_base_area_of_effect_radius")
-                .unwrap_or_default(),
+            effect,
         })
-    }
-
-    pub(super) fn banner_aura<'a>(
-        &self,
-        pack: &'a GamePack,
-        (host, level): &(String, u16),
-        target: &Skill,
-    ) -> Option<(&'a Skill, f64, f64)> {
-        if !has_ci(&target.skill_types, "Banner") || !has_ci(&target.skill_types, "Buff") {
-            return None;
-        }
-        let owner = pack.primary_skill_set(host)?;
-        let support = meta_link(pack, owner, target)?;
-        let id = &support.effect_id;
-        let level = self.for_group(host).record(pack, host, 0, *level)?.level;
-        let row = pack.find_skill_level(id, 0, level)?;
-        Some((
-            owner,
-            row.stat("enduring_legacy_aura_effect_+%_final")?,
-            row.stat("enduring_legacy_banner_area_of_effect_+%_final")?,
-        ))
     }
 
     pub fn for_reservation(&self, id: &str, corrupted: bool) -> Bonus {

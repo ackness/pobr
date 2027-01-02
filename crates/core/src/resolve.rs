@@ -1427,6 +1427,20 @@ fn unmatched_support_reason(
 }
 
 pub(crate) use gems::is_meta_aura_link;
+fn global_buff_source(
+    packet: &SourcePacket,
+    targets: &BTreeMap<String, u8>,
+    minion: Option<&crate::MinionSpec>,
+) -> bool {
+    let flags = targets
+        .get(&packet.instance_id.0)
+        .copied()
+        .unwrap_or_else(|| {
+            crate::calc::non_support_packet_flags(minion.is_some_and(|m| m.is_squire), packet)
+        });
+    flags & (PKT_PLAYER | PKT_MINION | PKT_SKILL_SRC) == PKT_PLAYER
+}
+
 type BuffLinks<'a> = BTreeMap<&'a str, &'a crate::SkillStatSetRecord>;
 
 #[derive(Default)]
@@ -2922,7 +2936,6 @@ impl<'a> ResolveCtx<'a> {
     }
 
     // Check the projected effect and the gem that sustains it independently.
-    #[allow(clippy::too_many_arguments)]
     fn buff_bonus(
         &mut self,
         owner: &crate::SkillStatSetRecord,
@@ -2930,17 +2943,13 @@ impl<'a> ResolveCtx<'a> {
         base_lvl: u16,
         group_gem: Option<gems::Bonus>,
         sups: BuffLinks<'a>,
-        aura: Option<&gems::CurseAura<'_>>,
-        meta_host: Option<&crate::SkillStatSetRecord>,
+        meta: Option<gems::MetaAura<'_>>,
     ) -> BuffBonus<'a> {
         let pack = self.pack;
         let bf = owner.effect_id.as_str();
         let has = |ty: &str| has_ci(&buff.skill_types, ty);
         let sets: Vec<_> = sups.into_values().collect();
-        let host = aura
-            .map(|a| a.host)
-            .or(meta_host)
-            .map(|h| eval_actor_rpn(&h.skill_types, &sets, false).0);
+        let host = meta.map(|a| eval_actor_rpn(&a.host.skill_types, &sets, false).0);
         let delivery = if sets.is_empty() {
             gems::Delivery::default()
         } else if let Some(delivery) = gems::Delivery::for_buff(pack, self.out, owner) {
@@ -3001,7 +3010,9 @@ impl<'a> ResolveCtx<'a> {
             herald_mult: 1.,
             ..Default::default()
         };
-        bonus.local.aura_curse = aura.map(|a| a.effect);
+        if let Some(gems::AuraEffect::Curse { multiplier, .. }) = meta.map(|m| m.effect) {
+            bonus.local.aura_curse = Some(multiplier);
+        }
         let charged_ok = bonus
             .local
             .detect_charged_mark(buff, &sets, &eligible, pack)
@@ -3352,19 +3363,10 @@ impl<'a> ResolveCtx<'a> {
             minion,
             ..
         } = &mut *self.out;
-        let is_squire_minion = minion.as_ref().is_some_and(|m| m.is_squire);
         let (sums, n) = strip_stat_sums_where(
             packets,
             keys,
-            |pkt| {
-                let flags = packet_targets
-                    .get(&pkt.instance_id.0)
-                    .copied()
-                    .unwrap_or_else(|| {
-                        crate::calc::non_support_packet_flags(is_squire_minion, pkt)
-                    });
-                flags & (PKT_PLAYER | PKT_MINION | PKT_SKILL_SRC) == PKT_PLAYER
-            },
+            |pkt| global_buff_source(pkt, packet_targets, minion.as_ref()),
             |id| self.trace.record(id, || SourceRoute::BuffEffect),
         );
         self.out.resolved_slots += n;
@@ -3399,19 +3401,12 @@ impl<'a> ResolveCtx<'a> {
             "base_banner_life_regeneration_rate_per_minute_%_to_apply",
         ]);
         let pack = self.pack;
-        let is_squire_minion = self.out.minion.as_ref().is_some_and(|m| m.is_squire);
         let has_tactician_aura = tactician_buff.is_some_and(|id| {
             pack.buff_templates
                 .get(id)
                 .is_some_and(|t| !t.stats.is_empty())
         }) && self.out.packets.iter().any(|p| {
-            let flags = self
-                .out
-                .packet_targets
-                .get(&p.instance_id.0)
-                .copied()
-                .unwrap_or_else(|| crate::calc::non_support_packet_flags(is_squire_minion, p));
-            flags & (PKT_PLAYER | PKT_MINION | PKT_SKILL_SRC) == PKT_PLAYER
+            global_buff_source(p, &self.out.packet_targets, self.out.minion.as_ref())
                 && p.slots.iter().any(|s| {
                     s.stat_id == "tactician_grants_aura_to_deployed_totems" && s.value == 1.
                 })
@@ -3453,55 +3448,35 @@ impl<'a> ResolveCtx<'a> {
                     .log(k, id, f64::from(*q), "conflicting_duplicate_buff");
             }
         }
-        let has_any = |out: &BuildSpec, t| {
-            out.active_buffs.iter().any(|(e, _)| {
-                pack.primary_skill_set(e)
-                    .is_some_and(|s| has_ci(&s.skill_types, t))
-            })
-        };
-        let aura_eff = if has_any(self.out, "Aura")
-            || has_any(self.out, "Banner")
-            || has_tactician_aura
-            || self
-                .out
-                .active_buffs
-                .iter()
-                .any(|(e, _)| self.out.meta_links.contains_key(e))
-        {
+        let mut has_aura = has_tactician_aura;
+        let mut has_offering = false;
+        let mut has_pack_buff = false;
+        let mut has_curse = false;
+        for (id, _) in &self.out.active_buffs {
+            has_aura |= self.out.meta_links.contains_key(id);
+            has_offering |= BuffInput::is_offering(id);
+            if let Some(set) = pack.primary_skill_set(id) {
+                has_aura |= has_ci(&set.skill_types, "Aura") || has_ci(&set.skill_types, "Banner");
+                has_curse |= has_ci(&set.skill_types, "AppliesCurse");
+                has_pack_buff |= set.pack_member.is_some();
+            }
+        }
+        let aura_eff = if has_aura {
             self.strip_sum("aura_effect_+%")
         } else {
-            0.0
+            0.
         };
-        let has_offering = self
-            .out
-            .active_buffs
-            .iter()
-            .any(|(e, _)| BuffInput::is_offering(e));
         let offering_eff = if has_offering {
             self.strip_sum("offering_spells_effect_+%")
         } else {
-            0.0
+            0.
         };
-        let has_pack_buff = self.out.active_buffs.iter().any(|(e, _)| {
-            pack.primary_skill_set(e)
-                .is_some_and(|s| s.pack_member.is_some())
-        });
-        let has_orphan_meta = self
-            .out
-            .meta_links
-            .keys()
-            .any(|t| !self.out.active_buffs.iter().any(|(e, _)| e == t));
-        let has_invalid_buff = self
-            .out
-            .active_buffs
-            .iter()
-            .any(|(e, _)| pack.buff_set(e).is_none());
         let has_infinite_curses = packet_sum(&self.out.packets, "curses_never_expire") > 0.;
         let half_expired_curse = packet_sum(
             &self.out.packets,
             "while_curse_is_50%_expired_curse_effect_+%",
         );
-        let (curse_effect, curse_limit) = if has_any(self.out, "AppliesCurse") {
+        let (curse_effect, curse_limit) = if has_curse {
             let sum = self.strip_sum("curse_effect_+%");
             let limit = curse_limit(
                 packet_sum(&self.out.packets, "number_of_additional_curses_allowed"),
@@ -3509,7 +3484,15 @@ impl<'a> ResolveCtx<'a> {
             );
             (sum, limit)
         } else {
-            if !has_orphan_meta && !has_invalid_buff {
+            // Leave modifiers unclaimed if a missing target could have supplied a curse.
+            let active = &self.out.active_buffs;
+            if self
+                .out
+                .meta_links
+                .keys()
+                .all(|t| active.iter().any(|(e, _)| e == t))
+                && active.iter().all(|(e, _)| pack.buff_set(e).is_some())
+            {
                 self.strip_sum("curse_effect_+%");
             }
             (0.0, 1)
@@ -3574,26 +3557,25 @@ impl<'a> ResolveCtx<'a> {
                     }
                 }
             }
-            let is_banner_base =
-                has_ci(&ss.skill_types, "Banner") && has_ci(&ss.skill_types, "Buff");
-            let (aura, legacy) = if let Some(link) = self.out.meta_links.get(&eff) {
-                if is_banner_base {
-                    let Some(banner) = gems.banner_aura(pack, link, ss) else {
-                        self.unsup.log0(&inst, &link.0, "invalid_meta_link");
-                        continue;
-                    };
-                    (None, Some(banner))
-                } else {
-                    let Some(aura) = gems.curse_aura(pack, link, ss) else {
-                        self.unsup.log0(&inst, &link.0, "invalid_meta_link");
-                        continue;
-                    };
-                    (Some(aura), None)
-                }
+            let mut skill = std::borrow::Cow::Borrowed(ss);
+            let meta = if let Some(link) = self.out.meta_links.get(&eff) {
+                let Some(meta) = gems.meta_aura(pack, link, &mut skill) else {
+                    self.unsup.log0(&inst, &link.0, "invalid_meta_link");
+                    continue;
+                };
+                Some(meta)
             } else {
-                (None, None)
+                None
             };
-            let ss = aura.as_ref().map_or(ss, |a| &a.skill);
+            let ss = skill.as_ref();
+            let (aura_radius, legacy) = match meta.map(|m| m.effect) {
+                Some(gems::AuraEffect::Curse { radius, .. }) => (Some(radius), None),
+                Some(gems::AuraEffect::Banner {
+                    multiplier,
+                    area_penalty,
+                }) => (None, Some((multiplier, area_penalty))),
+                None => (None, None),
+            };
             let sups = links.remove(eff.as_str()).unwrap_or_default();
             // Projected primary gems already carry their effective level and quality.
             let projected = !self.out.is_detached_from_meta()
@@ -3606,15 +3588,7 @@ impl<'a> ResolveCtx<'a> {
                     .as_ref()
                     .is_some_and(|(id, _)| id == &eff);
             let group_gem = (!projected).then(|| gems.for_group(&eff));
-            let bonus = self.buff_bonus(
-                owner,
-                ss,
-                base_lvl,
-                group_gem,
-                sups,
-                aura.as_ref(),
-                legacy.map(|(host, ..)| host),
-            );
+            let bonus = self.buff_bonus(owner, ss, base_lvl, group_gem, sups, meta);
             let u = &mut *self.unsup;
             let mut gem = bonus.gem;
             if let Some(g) = group_gem {
@@ -3678,7 +3652,7 @@ impl<'a> ResolveCtx<'a> {
             let q = i64::from(quality);
             let mut all_stats = skill_stats(ss, Some(lv_rec), q);
             let mut eff_aura = aura_eff + bonus.aura;
-            if (is_aura || is_banner || aura.is_some())
+            if (is_aura || is_banner || aura_radius.is_some())
                 && let Some(local) = all_stats.remove("aura_effect_+%")
             {
                 eff_aura += local;
@@ -3711,7 +3685,7 @@ impl<'a> ResolveCtx<'a> {
                 let legacy_mult = if planted_standalone {
                     1.
                 } else {
-                    legacy.map_or(1., |(_, aura_pen, _)| (1. + aura_pen / 100.).max(0.))
+                    legacy.map_or(1., |(multiplier, _)| multiplier)
                 };
                 (100. + eff_aura + gen_b + spec).max(0.) * legacy_mult
             } else if is_aura {
@@ -3733,11 +3707,7 @@ impl<'a> ResolveCtx<'a> {
             let mut slots = Vec::new();
             let mut shared_slots = Vec::new();
             // A single support may appear on every child of the same meta gem.
-            let host = aura
-                .as_ref()
-                .map(|a| a.host)
-                .or(legacy.map(|(h, ..)| h))
-                .unwrap_or(owner);
+            let host = meta.map_or(owner, |m| m.host);
             if inactive_banner {
                 if self.trace.0.is_some() {
                     for (id, ..) in &bonus.player {
@@ -3813,7 +3783,7 @@ impl<'a> ResolveCtx<'a> {
                     }
                 }
             }
-            if let Some((_, _, area_pen)) = legacy
+            if let Some((_, area_pen)) = legacy
                 && !planted_standalone
             {
                 local.bind(
@@ -3854,21 +3824,21 @@ impl<'a> ResolveCtx<'a> {
                 if is_expiring_enemy_curse(
                     &self.out.scenario,
                     ss,
-                    aura.is_some(),
+                    aura_radius.is_some(),
                     has_infinite_curses,
                     curse_applies,
                 ) {
                     local.curse_inc += half_expired_curse;
                 }
-                if aura.is_some() {
+                if aura_radius.is_some() {
                     local.curse_inc += eff_aura;
                 }
-                if let Some(aura) = &aura
-                    && aura.radius != 0.
+                if let Some(radius) = aura_radius
+                    && radius != 0.
                 {
                     *all_stats
                         .entry("active_skill_base_area_of_effect_radius")
-                        .or_default() += aura.radius;
+                        .or_default() += radius;
                 }
             }
             let curse_mult = local.curse_mult(&self.out.scenario.conditions);
