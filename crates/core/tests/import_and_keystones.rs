@@ -2992,18 +2992,40 @@ fn jewel_exposure_tracks_the_last_active_ruby_across_edits() {
     let life = expected[&MaxLife];
     approx(batch.values[0], 110.);
     assert_eq!(batch.values[1..], [life + 10., 80., life, 80., life]);
+    // A gear jewel can supply the missing colour. Removing its packet clears the preview too.
+    let packet = entity_item_pkt(
+        "gear_ruby",
+        SlotKind::Jewel,
+        "Metadata/Items/Jewels/JewelStr",
+        false,
+        &[],
+    );
+    let instance_id = packet.instance_id.clone();
+    let paired = session.build().scenario.conditions.clone();
     session.apply_patch(&refund);
-    session.apply_patch(&BuildPatch::AllocatePassive { graph_id: 32763 });
-    approx(
-        checked(session.eval(&metrics)).metrics[&MainHandAvgHit],
-        110.,
-    );
-    session.apply_patch(&remove);
-    assert_eq!(
-        session.build().scenario.conditions,
-        fresh.build().scenario.conditions
-    );
-    assert_eq!(checked(session.eval(&metrics)).metrics, expected);
+    for (equip, unequip) in [
+        (
+            BuildPatch::AllocatePassive { graph_id: 32763 },
+            remove.clone(),
+        ),
+        (
+            BuildPatch::AddPacket { packet },
+            BuildPatch::RemovePacket { instance_id },
+        ),
+    ] {
+        session.apply_patch(&equip);
+        assert_eq!(session.build().scenario.conditions, paired);
+        approx(
+            checked(session.eval(&metrics)).metrics[&MainHandAvgHit],
+            110.,
+        );
+        session.apply_patch(&unequip);
+        assert_eq!(
+            session.build().scenario.conditions,
+            fresh.build().scenario.conditions
+        );
+        assert_eq!(checked(session.eval(&metrics)).metrics, expected);
+    }
 
     let two = data.session(build(&format!("{red}{extra}")));
     let one = checked(two.eval_patched(&[remove], &metrics));
@@ -3050,7 +3072,7 @@ fn jewel_exposure_tracks_the_last_active_ruby_across_edits() {
 }
 
 #[test]
-fn wave4_atziri_low_life_demon_form_breach_ingenuity_radius_jewels_and_tri_color() {
+fn imported_ring_reflection_jewel_radius_and_low_life_follow_equipment_edits() {
     let data = imports();
 
     // Reserve Life with four buffs and equip a mirrored ring plus three jewel colours.
@@ -3224,71 +3246,58 @@ Upgrades Radius to Medium
     approx(life_lost(&no_mirror), 150.0);
     approx(life_lost(&no_source), 275.0);
 
-    // These comparisons require reservation costs and tree coordinates.
-    let has_v4_pack = data
-        .pack
-        .find_skill_level("HeraldOfIcePlayer", 0, 20)
-        .is_some_and(|l| l.spirit_reservation > 0)
-        && data
-            .pack
+    let mut no_atziri = build.clone();
+    no_atziri.life_reserved_groups.clear();
+    for group in no_atziri.reservation_groups.iter_mut().flatten() {
+        group.gems.retain(|gem| gem.skill_id != COMMUNION);
+    }
+    let mut no_atd = build.clone();
+    no_atd.radius_jewel_grants.clear();
+    let eval_hit = |b| data.eval(b, &[MainHandAvgHit]).metrics[&MainHandAvgHit];
+    let batch = session
+        .eval_batch(
+            &[vec![BuildPatch::RemoveJewel { graph_id: 32763 }]],
+            &[MainHandAvgHit],
+        )
+        .unwrap();
+    for gid in [32763, 19955] {
+        let mut partial = (*data.pack).clone();
+        partial
             .passives
-            .iter()
-            .any(|n| n.graph_id == 32763 && n.pos.is_some());
-    if has_v4_pack {
-        let mut no_atziri = build.clone();
-        no_atziri.life_reserved_groups.clear();
-        for group in no_atziri.reservation_groups.iter_mut().flatten() {
-            group.gems.retain(|gem| gem.skill_id != COMMUNION);
-        }
-        let mut no_atd = build.clone();
-        no_atd.radius_jewel_grants.clear();
-        let eval_hit = |b| data.eval(b, &[MainHandAvgHit]).metrics[&MainHandAvgHit];
-        let batch = session
-            .eval_batch(
-                &[vec![BuildPatch::RemoveJewel { graph_id: 32763 }]],
-                &[MainHandAvgHit],
-            )
-            .unwrap();
-        for gid in [32763, 19955] {
-            let mut partial = (*data.pack).clone();
-            partial
-                .passives
-                .iter_mut()
-                .find(|n| n.graph_id == gid)
-                .unwrap()
-                .pos = None;
-            let mut missing_positions = build.clone();
-            missing_positions.radius_jewel_grants.push((
-                32763,
-                840,
-                true,
-                notable_effect.into(),
-                10.0,
-            ));
-            let report = eval_pack(&Arc::new(partial), missing_positions, &[MainHandAvgHit]);
-            assert!(!report.complete);
-            assert_eq!(
-                report
-                    .coverage_gate
-                    .unsupported
-                    .iter()
-                    .filter(|u| u.reason == "missing_passive_positions")
-                    .count(),
-                2
-            );
-        }
-        let [hit_full, hit_no_ll, hit_no_atd] = [build, no_atziri, no_atd].map(eval_hit);
-        approx(batch.metric(0, 0), hit_no_atd);
-        // Execute III grants 30% more damage on low Life.
-        approx_eps(hit_full / hit_no_ll, 1.30, 1e-3);
-        // Endless Blizzard (19955) lies within 840 units of socket 32763.
-        assert!(
-            hit_full > hit_no_atd,
-            "Against the Darkness must boost hit: {hit_no_atd} -> {hit_full}"
+            .iter_mut()
+            .find(|n| n.graph_id == gid)
+            .unwrap()
+            .pos = None;
+        let mut missing_positions = build.clone();
+        missing_positions
+            .radius_jewel_grants
+            .push((32763, 840, true, notable_effect.into(), 10.0));
+        let report = eval_pack(&Arc::new(partial), missing_positions, &[MainHandAvgHit]);
+        assert!(!report.complete);
+        assert_eq!(
+            report
+                .coverage_gate
+                .unsupported
+                .iter()
+                .filter(|u| u.reason == "missing_passive_positions")
+                .count(),
+            2
         );
     }
+    let [hit_full, hit_no_ll, hit_no_atd] = [build, no_atziri, no_atd].map(eval_hit);
+    approx(batch.metric(0, 0), hit_no_atd);
+    // Execute III grants 30% more damage on low Life.
+    approx_eps(hit_full / hit_no_ll, 1.30, 1e-3);
+    // Endless Blizzard (19955) lies within 840 units of socket 32763.
+    assert!(
+        hit_full > hit_no_atd,
+        "Against the Darkness must boost hit: {hit_no_atd} -> {hit_full}"
+    );
+}
 
-    // Demon Form defaults to ten stacks unless Chaos Inoculation blocks it.
+#[test]
+fn demon_form_defaults_to_ten_stacks_and_is_blocked_by_chaos_inoculation() {
+    let data = imports();
     let make_df = |in_df: bool, ci: bool, stacks: Option<f64>| {
         let mut b = skill("ArcPlayer", 20);
         if in_df {
@@ -3321,38 +3330,22 @@ Upgrades Radius to Medium
         make_df(true, false, Some(0.)).metrics[&MainHandAvgHit],
         without_form[&MainHandAvgHit]
     );
-
-    // Twister's native hit interval is independent of attack speed.
-    let tw = data.eval(
-        BuildSpec {
-            weapons: vec![main_hand(100., 2.0, 5.0)],
-            ..skill("TwisterPlayer", 20)
-        },
-        &[MainHandAvgHit, CombinedAps, CombinedDps],
-    );
-    let eff_rate = tw.metrics[&CombinedDps] / tw.metrics[&MainHandAvgHit];
-    assert!(
-        (eff_rate - tw.metrics[&CombinedAps]).abs() > 0.1,
-        "Twister hit_rate_override must decouple hit_dps rate ({eff_rate}) from cast APS ({})",
-        tw.metrics[&CombinedAps]
-    );
 }
 
 #[test]
-fn wave4_mystic_attunement_arcane_archery_phylactery_and_timelost_radius_effect() {
+fn mystic_attunement_and_arcane_archery_scale_imported_items_until_refunded() {
     let data = imports();
     let passive_with = |stat: &str| {
         data.pack
             .passives
             .iter()
             .find(|n| n.stats.iter().any(|(s, _)| s == stat))
-            .map(|n| n.graph_id)
+            .unwrap_or_else(|| panic!("missing passive with {stat}"))
+            .graph_id
     };
     let mystic = "equipped_jewellery_effect_of_bonuses_+%";
     let archery = "keystone_arcane_archery";
-    let (Some(mystic_id), Some(aa_id)) = (passive_with(mystic), passive_with(archery)) else {
-        return;
-    };
+    let [mystic_id, aa_id] = [mystic, archery].map(passive_with);
     let tree = format!(r#"<Tree activeSpec="1"><Spec nodes="{mystic_id},{aa_id}"/></Tree>"#);
     let skills = skill_set_xml(1, &[&gem_xml("ArcPlayer", 20)]);
     let config = r#"<Config activeConfigSet="1"><ConfigSet id="1">
@@ -11998,7 +11991,7 @@ fn granted_child_supports_resolve_when_parent_skill_is_selected_and_fail_closed_
     //      and SupportParryArmourBreakPlayer on ShieldBlockPlayer (Tower Shield Raise Shield)
     //      MUST still fail closed with `inapplicable_support`.
     let mut qs_inapp_grant = skill("MeleeQuarterstaffPlayer", 20);
-    qs_inapp_grant.weapons.push(main_hand(100., 1.5, 0.05));
+    qs_inapp_grant.weapons = vec![main_hand(100., 1.5, 0.05)];
     link_main_support(&mut qs_inapp_grant, "SupportSkitteringStonePlayerTwo");
     link_main_support(&mut qs_inapp_grant, "SupportMinionInstabilityPlayer");
     let r_qs_grant = imp.eval(qs_inapp_grant, &[CombinedDps]);
@@ -12035,7 +12028,7 @@ fn granted_child_supports_resolve_when_parent_skill_is_selected_and_fail_closed_
             bad.equipped_bases
                 .push((SlotKind::WeaponOff, shield_id.clone()));
         } else {
-            bad.weapons.push(main_hand(100., 1.5, 0.05));
+            bad.weapons = vec![main_hand(100., 1.5, 0.05)];
         }
         link_main_support(&mut bad, sup_id);
         assert_reason(&imp.eval(bad, &[CombinedDps]), "inapplicable_support");

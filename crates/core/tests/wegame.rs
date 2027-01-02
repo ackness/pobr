@@ -1883,9 +1883,8 @@ fn jewel_limits_enforce_unique_name_and_shared_historic_caps_fail_closed() {
             (sockets[1], vec![spectrum("gs2")]),
             (sockets[2], vec![spectrum("gs3")]),
         ],
-        ..Default::default()
+        ..common::physical(100.)
     };
-    b_gs.weapons.push(common::main_hand(100., 1., 0.));
     common::add_stat(
         &mut b_gs,
         "blind",

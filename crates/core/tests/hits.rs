@@ -3190,6 +3190,21 @@ fn flame_breath_spends_one_available_power_charge_for_the_running_channel() {
 
 #[test]
 fn periodic_hits_count_one_instance_even_when_the_skill_repeats() {
+    // A faster weapon changes usage speed, but a Twister still pulses once per second.
+    let twister = BuildSpec {
+        skill_level: Some(level_20("TwisterPlayer")),
+        weapons: vec![main_hand(100., 2., 5.)],
+        ..weapon_without_implicits(BASIC_SPEAR)
+    };
+    let fast = checked(pack_eval(
+        twister,
+        &[MainHandAvgHit, CombinedAps, CombinedDps],
+    ));
+    approx(fast.skill_use["hit_rate"], 1.);
+    approx(fast.metrics[&CombinedDps], fast.metrics[&MainHandAvgHit]);
+    let effective_rate = fast.metrics[&CombinedDps] / fast.metrics[&MainHandAvgHit];
+    assert!((effective_rate - fast.metrics[&CombinedAps]).abs() > 0.1);
+
     let metrics = [MainHandAvgHit, OffHandAvgHit, CombinedAps, HitDps];
     let barrage = |id| BuildSpec {
         skill_level: Some(level_20(id)),

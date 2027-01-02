@@ -5535,7 +5535,6 @@ fn wave3_sacrosanctum_recoup_defensive_flags_spirit_scaling_and_low_ward() {
         ],
     );
     flags.base_life = 1000.;
-    flags.weapons.push(common::main_hand(100., 1.0, 0.));
     flags.active_buffs.push(("HeraldOfIcePlayer".into(), 20));
     let r_off = checked(eval_pack(&pack, flags.clone(), &[MaxLife, Spirit]));
     approx(
