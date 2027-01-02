@@ -3,6 +3,7 @@
 //! + explicit `Unsupported` / `NoCombatEffect` reporting (zero silent drops).
 
 pub(crate) mod dsl;
+mod execution;
 mod keys;
 mod registry;
 mod scenario;
