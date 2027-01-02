@@ -270,19 +270,7 @@ fn register_local_item_stats(reg: &mut BindingRegistry) -> Result<(), String> {
         ("local_ambushing_strikes_inflict_corrupted_blood_%_damage_dealt", K::CorruptedBloodOnHitPct, PERCENT, TM::ATTACK, C::Ambushing),
         ("local_hits_with_this_weapon_inflict_X_impales_against_frozen_enemies", K::ImpalesOnHit, FLAT, TM::ATTACK, C::EnemyFrozen),
         ("local_display_socketed_gems_damage_+%_final_while_on_low_life", K::Unmodeled, MORE, TM::NONE, C::OnLowLife),
-    ])?;
-    reg.register_single(
-        "local_ignite_proliferation_radius",
-        vec![modifier(
-            T::SelfItem,
-            K::IgniteSpreadRadius,
-            FLAT,
-            TM::IGNITE,
-            TM::NONE,
-            ValueExpr::Const(20.),
-            vec![],
-        )],
-    )
+    ])
 }
 
 #[rustfmt::skip]
@@ -507,101 +495,31 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("all_attacks_count_as_exerted", K::Flag(F::AllAttacksExerted), FLAG, TM::NONE),
         ("nearby_enemies_chilled_on_block", K::AilmentChance, FLAT, TM::CHILL),
     ])?;
-    // Crossbow bolts exclude grenade projectiles fired from a crossbow.
-    reg.register_single(
-        "crossbow_bolt_additional_number_of_targets_to_pierce",
-        vec![modifier(
-            T::Player,
-            K::Projectile(P::Pierces),
-            FLAT,
-            TM::ATTACK | TM::CROSSBOW,
-            TM::GRENADE,
-            ValueExpr::Slot(0),
-            vec![],
-        )],
-    )?;
-    reg.register_single(
-        "ascendancy_spell_deja_vu_spell_%_chance_to_reoccur_an_additional_time",
-        vec![modifier(
-            T::Player,
-            K::SpellRepeatChance,
-            PERCENT,
-            TM::SPELL | TM::REPEATABLE,
-            TM::TRIGGERED | TM::CHANNEL | TM::INSTANT | TM::PROXY,
-            ValueExpr::Slot(0),
-            vec![],
-        )],
-    )?;
-    for (id, key, kind, factor) in [
-        ("mana_reservation_efficiency_-2%_per_1", K::Unmodeled, INC, -2.),
-        ("max_fortification_+1_per_5", K::PhysDamageReduction, (M::Cap, U::Flat), 0.2),
+    for (id, key, kind, req, exc) in [
+        // Crossbow bolts exclude grenade projectiles fired from a crossbow.
+        ("crossbow_bolt_additional_number_of_targets_to_pierce", K::Projectile(P::Pierces),
+            FLAT, TM::ATTACK | TM::CROSSBOW, TM::GRENADE),
+        ("ascendancy_spell_deja_vu_spell_%_chance_to_reoccur_an_additional_time", K::SpellRepeatChance,
+            PERCENT, TM::SPELL | TM::REPEATABLE, TM::TRIGGERED | TM::CHANNEL | TM::INSTANT | TM::PROXY),
+        ("next_spell_you_cast_yourself_ignores_upfront_skill_costs_every_x_ms", K::FreeSelfSpellInterval,
+            MILLISECONDS, TM::SPELL, TM::INDIRECT),
+    ] {
+        let op = modifier(T::Player, key, kind, req, exc, ValueExpr::Slot(0), vec![]);
+        reg.register_single(id, vec![op])?;
+    }
+    for (id, key, kind, req, factor, tags) in [
+        ("mana_reservation_efficiency_-2%_per_1", K::Unmodeled, INC, TM::NONE, -2., vec![]),
+        ("max_fortification_+1_per_5", K::PhysDamageReduction, (M::Cap, U::Flat), TM::NONE, 0.2, vec![]),
+        ("has_unique_chaos_shrine_effect", K::ExplodeOnKill(25), PERCENT, TM::CHAOS, 100., vec![]),
+        ("enemies_in_presence_have_double_monster_power", K::WarcryPower, MORE, TM::WARCRY, 100., vec![C::EnemyInPresence.into()]),
     ] {
         let expr = ValueExpr::Scale { slot: 0, factor };
-        reg.register_single(id, vec![modifier(T::Player, key, kind, TM::NONE, TM::NONE, expr, vec![])])?;
+        reg.register_single(id, vec![modifier(T::Player, key, kind, req, TM::NONE, expr, tags)])?;
     }
-    reg.register_single(
-        "has_unique_chaos_shrine_effect",
-        vec![modifier(
-            T::Player,
-            K::ExplodeOnKill(25),
-            PERCENT,
-            TM::CHAOS,
-            TM::NONE,
-            ValueExpr::Scale {
-                slot: 0,
-                factor: 100.,
-            },
-            vec![],
-        )],
-    )?;
-    reg.register_single(
-        "enemies_in_presence_have_double_monster_power",
-        vec![modifier(
-            T::Player,
-            K::WarcryPower,
-            MORE,
-            TM::WARCRY,
-            TM::NONE,
-            ValueExpr::Scale {
-                slot: 0,
-                factor: 100.,
-            },
-            vec![C::EnemyInPresence.into()],
-        )],
-    )?;
-    reg.register_single(
-        "next_spell_you_cast_yourself_ignores_upfront_skill_costs_every_x_ms",
-        vec![modifier(
-            T::Player,
-            K::FreeSelfSpellInterval,
-            MILLISECONDS,
-            TM::SPELL,
-            TM::INDIRECT,
-            ValueExpr::Slot(0),
-            vec![],
-        )],
-    )?;
-    bundle(
-        reg,
-        T::Player,
-        &[
-            (
-                "unique_shield_redblade_banner_warcry_power_threshold",
-                K::RedbladePowerThreshold,
-                FLAT,
-                TM::WARCRY,
-                None,
-            ),
-            (
-                "unique_shield_redblade_banner_ferocity_duration_ms",
-                K::NamedBuffDuration(NB::RedbladeFerocity),
-                MILLISECONDS,
-                TM::NONE,
-                None,
-            ),
-        ],
-    )?;
-    Ok(())
+    bundle(reg, T::Player, &[
+        ("unique_shield_redblade_banner_warcry_power_threshold", K::RedbladePowerThreshold, FLAT, TM::WARCRY, None),
+        ("unique_shield_redblade_banner_ferocity_duration_ms", K::NamedBuffDuration(NB::RedbladeFerocity), MILLISECONDS, TM::NONE, None),
+    ])
 }
 
 #[rustfmt::skip]
@@ -891,9 +809,13 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
     reg.register_single("treat_frozen_enemy_monster_resistances_as_inverted", vec![
         modifier(T::Player, K::InvertResChance, PERCENT, TM::ELEM, TM::NONE, ValueExpr::Const(100.), vec![Tag::Cond(C::EnemyFrozen, false)]),
     ])?;
-    reg.register_single("ignite_proliferation_radius_15", vec![
-        modifier(T::Player, K::IgniteSpreadRadius, FLAT, TM::IGNITE, TM::NONE, ValueExpr::Const(15.), vec![]),
-    ])?;
+    for (id, target, radius) in [
+        ("local_ignite_proliferation_radius", T::SelfItem, 20.),
+        ("ignite_proliferation_radius_15", T::Player, 15.),
+    ] {
+        let op = modifier(target, K::IgniteSpreadRadius, FLAT, TM::IGNITE, TM::NONE, ValueExpr::Const(radius), vec![]);
+        reg.register_single(id, vec![op])?;
+    }
     reg_all(reg, T::Player, &[
         ("slams_create_jagged_ground_chance_%", K::JaggedGroundChance, PERCENT, TM::SLAM),
         ("ignite_faster_burn_%_applies_to_ignite_proliferation_delay_ms", K::Flag(F::FasterBurnAppliesToSpread), FLAG, TM::IGNITE),
@@ -988,30 +910,18 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("spirit_+%_per_stackable_unique_jewel", K::Spirit, INC, TM::NONE, Tag::per_var(V::GrandSpectrumCount, 1.0)),
         ("witchhunter_chance_to_explode_enemies_for_100%_of_life_as_physical", K::ExplodeOnKill(100), PERCENT, TM::PHYS, Tag::ScaleWhen(C::EnemyUndeadOrDemon, 2.0)),
     ])?;
-    reg.register_single(
-        "cannot_be_heavy_stunned_while_sprinting_if_hit_recently",
-        vec![mt(
-            T::Player,
-            K::Flag(F::CannotBeHeavyStunned),
-            FLAG,
-            TM::NONE,
-            vec![Tag::Cond(C::Sprinting, false), Tag::Cond(C::BeenHitRecently, false)],
-        )],
-    )?;
+    for (id, key, kind, tags) in [
+        ("cannot_be_heavy_stunned_while_sprinting_if_hit_recently", K::Flag(F::CannotBeHeavyStunned), FLAG,
+            vec![C::Sprinting.into(), C::BeenHitRecently.into()]),
+        ("gain_guard_%_of_maximum_life_for_4_seconds_on_taking_savage_hit", K::GuardPool, PERCENT,
+            vec![C::TakenSavageHitRecently.into(), percent(SR::MaxLife)]),
+    ] {
+        reg.register_single(id, vec![mt(T::Player, key, kind, TM::NONE, tags)])?;
+    }
     reg_tagged(reg, T::Minion, &[
         ("minion_damage_+%_per_different_command_skills_used_in_last_15_seconds", K::Damage, INC, TM::MINION, Tag::per_var(V::CommandSkillsUsedRecently, 1.0)),
         ("companion_damage_+%_per_socketed_idol", K::Damage, INC, TM::COMPANION, Tag::per_var(V::SocketedIdols, 1.)),
-    ])?;
-    reg.register_single(
-        "gain_guard_%_of_maximum_life_for_4_seconds_on_taking_savage_hit",
-        vec![mt(
-            T::Player,
-            K::GuardPool,
-            PERCENT,
-            TM::NONE,
-            vec![C::TakenSavageHitRecently.into(), percent(SR::MaxLife)],
-        )],
-    )
+    ])
 }
 
 fn register_skill_mechanics(reg: &mut BindingRegistry) -> Result<(), String> {
