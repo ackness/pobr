@@ -1,5 +1,7 @@
 //! Skill-local modifiers evaluated for both the selected skill and other linked groups.
-use super::{FlagId as F, ModKey as K, ModView, TagMask as T, UnsupLog};
+use super::{
+    ActorInputs, BuildSpec, FlagId as F, ModKey as K, ModView, PipelineCtx, TagMask as T, UnsupLog,
+};
 use crate::SkillLevelRecord;
 use std::collections::BTreeMap;
 
@@ -88,48 +90,77 @@ impl Cooldown {
     }
 }
 
+impl BuildSpec {
+    fn allows_boost(&self, ctx: T, timer: K) -> bool {
+        use crate::resolve::has_ci;
+        if ctx.intersects(T::TOTEM | T::TRIGGERED)
+            || has_ci(&self.active_skill_types, "UsedByProxy")
+        {
+            return false;
+        }
+        match timer {
+            K::AncestralInterval => !has_ci(&self.active_skill_types, "CannotSpiritStrike"),
+            K::VampiricBoostInterval => ctx.contains(T::STRIKE),
+            _ => false,
+        }
+    }
+
+    pub(super) fn uses_local_strike_timer(&self, ctx: T, timer: K) -> bool {
+        self.spell_base.is_none()
+            && self.attack_base.is_none()
+            && ctx.contains(T::STRIKE)
+            && self.allows_boost(ctx, timer)
+    }
+}
+
 impl super::StatSnapshot {
     fn boost_ready(&self, var: crate::ScenarioVar, interval: f64) -> bool {
         interval > 0. && self.vars.get(&var).is_none_or(|&t| t >= interval)
     }
 
-    fn local_strike_interval(
-        actors: &super::ActorInputs,
-        uses_weapon: bool,
-        ctx: T,
-        types: &[String],
-        get: impl Fn(&super::LocalWeaponMods) -> f64,
-    ) -> f64 {
-        if !uses_weapon
-            || actors.settled_weapons.len() != 1
-            || !ctx.matches(T::STRIKE, T::TOTEM | T::TRIGGERED)
-            || crate::resolve::has_ci(types, "UsedByProxy")
+    pub(super) fn settle_boosts(
+        &mut self,
+        pctx: PipelineCtx<'_>,
+        actors: &ActorInputs,
+        out: &mut BTreeMap<String, f64>,
+    ) {
+        use crate::{ScenarioVar as V, TargetSel};
+        let (build, ctx) = (pctx.build, pctx.ctx);
+        let local = |timer| match actors.settled_weapons.as_slice() {
+            [weapon] if build.uses_local_strike_timer(ctx, timer) => Some(&weapon.lw),
+            _ => None,
+        };
+        let ancestral = local(K::AncestralInterval).map_or(0., |lw| lw.ancestral_interval);
+        self.ancestral_boost(pctx, actors, ancestral, out);
+
+        let p = actors.mods.view(TargetSel::Player, self);
+        let vampiric = local(K::VampiricBoostInterval).map_or(0., |lw| lw.vampiric_interval);
+        let interval = p.base(K::VampiricBoostInterval, ctx).max(vampiric);
+        super::put_positive(out, "vampiric_boost_interval_seconds", interval);
+        let timed = self.boost_ready(V::SecondsSinceVampiricBoost, interval);
+        if (timed || p.flag(F::VampiricBoost, ctx))
+            && build.allows_boost(ctx, K::VampiricBoostInterval)
         {
-            return 0.;
+            self.vampiric_boosted = true;
+            out.insert("vampiric_boost_active".into(), 1.);
         }
-        get(&actors.settled_weapons[0].lw)
     }
 
-    pub(super) fn ancestral_boost(
+    fn ancestral_boost(
         &mut self,
-        actors: &super::ActorInputs,
-        uses_weapon: bool,
-        ctx: T,
-        types: &[String],
+        pctx: PipelineCtx<'_>,
+        actors: &ActorInputs,
+        local: f64,
         out: &mut BTreeMap<String, f64>,
     ) {
         use crate::{ConditionKey as C, ScenarioVar as V, TargetSel, resolve::has_ci};
+        let (build, ctx) = (pctx.build, pctx.ctx);
         let p = actors.mods.view(TargetSel::Player, self);
         if ctx & (T::NORMAL_STRIKE | T::FINAL_STRIKE) != T::NONE {
             // A second finisher costs a second action. It is not a second hit per use.
             let repeat = p.flag(F::RepeatFinalStrike, ctx);
             out.insert("consecutive_final_strikes".into(), 1. + f64::from(repeat));
         }
-        let local = if has_ci(types, "CannotSpiritStrike") {
-            0.
-        } else {
-            Self::local_strike_interval(actors, uses_weapon, ctx, types, |lw| lw.ancestral_interval)
-        };
         let support_interval = p.base(K::AncestralInterval, ctx);
         let support_timed = support_interval > 0. && p.base(K::AncestralUses, ctx) >= 1.;
         let interval = if support_timed {
@@ -137,9 +168,7 @@ impl super::StatSnapshot {
         } else {
             local
         };
-        if interval > 0. {
-            out.insert("ancestral_interval_seconds".into(), interval);
-        }
+        super::put_positive(out, "ancestral_interval_seconds", interval);
         let parry = p.base(K::BoostsOnParry, ctx);
         let mut pending = false;
         if parry > 0. {
@@ -156,9 +185,7 @@ impl super::StatSnapshot {
         let alternate = p.flag(F::AlternateSlam, ctx) && self.var(V::PriorSlams).floor() % 2. == 1.;
         let ready = self.boost_ready(V::SecondsSinceAncestralBoost, interval);
         if !(ready || alternate || pending || p.flag(F::AncestralReady, ctx))
-            || (ctx & (T::TOTEM | T::TRIGGERED)) != T::NONE
-            || has_ci(types, "UsedByProxy")
-            || has_ci(types, "CannotSpiritStrike")
+            || !build.allows_boost(ctx, K::AncestralInterval)
         {
             return;
         }
@@ -169,38 +196,11 @@ impl super::StatSnapshot {
         };
         self.conditions.insert(C::AncestrallyBoosted);
         out.insert("ancestral_effect_mult".into(), effect * 100.);
-        if ctx.matches(T::STRIKE, T::NONE) || has_ci(types, "SpecialAncestralBoost") {
+        if ctx.contains(T::STRIKE) || has_ci(&build.active_skill_types, "SpecialAncestralBoost") {
             out.insert("ancestral_echoes".into(), 2. * effect);
         } else {
             self.ancestral_bonus = effect;
         }
-    }
-
-    pub(super) fn vampiric_boost(
-        &mut self,
-        actors: &super::ActorInputs,
-        uses_weapon: bool,
-        ctx: T,
-        types: &[String],
-        out: &mut BTreeMap<String, f64>,
-    ) {
-        use crate::{ScenarioVar as V, TargetSel, resolve::has_ci};
-        let p = actors.mods.view(TargetSel::Player, self);
-        let local =
-            Self::local_strike_interval(actors, uses_weapon, ctx, types, |lw| lw.vampiric_interval);
-        let interval = p.base(K::VampiricBoostInterval, ctx).max(local);
-        if interval > 0. {
-            out.insert("vampiric_boost_interval_seconds".into(), interval);
-        }
-        let timed = self.boost_ready(V::SecondsSinceVampiricBoost, interval);
-        if !(timed || p.flag(F::VampiricBoost, ctx))
-            || !ctx.matches(T::STRIKE, T::TOTEM | T::TRIGGERED)
-            || has_ci(types, "UsedByProxy")
-        {
-            return;
-        }
-        self.vampiric_boosted = true;
-        out.insert("vampiric_boost_active".into(), 1.);
     }
 }
 

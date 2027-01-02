@@ -1273,15 +1273,7 @@ impl<'a> ActorBuildCtx<'a> {
         if scope.is_squire_pkt || !is_pos_finite(v0) {
             return Applicability::Reject("unexecuted_mod_key");
         }
-        let has_type = |ty| crate::resolve::has_ci(&self.build.active_skill_types, ty);
-        let strike_eligible = self.build.spell_base.is_none()
-            && self.build.attack_base.is_none()
-            && self
-                .ctx
-                .matches(TagMask::STRIKE, TagMask::TOTEM | TagMask::TRIGGERED)
-            && !has_type("UsedByProxy")
-            && (key != ModKey::AncestralInterval || !has_type("CannotSpiritStrike"));
-        if !strike_eligible {
+        if !self.build.uses_local_strike_timer(self.ctx, key) {
             // Neither local strike timer grants a boost to an unrelated skill.
             return Applicability::Allow;
         }
