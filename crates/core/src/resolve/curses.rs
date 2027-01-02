@@ -2,8 +2,8 @@
 use std::collections::BTreeMap;
 
 use super::{
-    LocalBonuses, ResolveCtx, UnsupLog, buff_stat_body, curse_limit, global_slot, has_ci,
-    packet_sum,
+    LocalBonuses, ResolveCtx, UnsupLog, buff_grants::buff_stat_body, curse_limit, global_slot,
+    has_ci, packet_sum,
 };
 use crate::{
     ConditionKey as C, ScenarioInput, ScenarioVar as V, SkillStatSetRecord as Skill, StatSlot,
