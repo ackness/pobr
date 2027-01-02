@@ -1,6 +1,7 @@
 import { useCallback, useRef } from "react";
 import type { Locale } from "../i18n/types";
 import {
+  allocateJewelPath,
   equipPlacementProbe,
   hasInvalidSinisterJewel,
   replaceJewel,
@@ -59,18 +60,8 @@ function withAllocatedPassives(
   stage: BuildStageEntry,
   allocateNodes?: readonly number[],
 ): BuildStageEntry {
-  if (!allocateNodes?.length) return stage;
-  const current = stage.build.allocated_passives ?? [];
-  const nextSet = new Set(current);
-  let changed = false;
-  for (const id of allocateNodes) {
-    if (!nextSet.has(id)) {
-      nextSet.add(id);
-      changed = true;
-    }
-  }
-  if (!changed) return stage;
-  return { ...stage, build: { ...stage.build, allocated_passives: [...nextSet] } };
+  const build = allocateJewelPath(stage.build, allocateNodes);
+  return build === stage.build ? stage : { ...stage, build };
 }
 
 export function useEquipment(

@@ -3,7 +3,7 @@ import { buildCatalogIndex } from "./catalog";
 import { replaceJewel, swapJewels } from "./jewels";
 import { createBlankBuild } from "./presets";
 import { createBlankStage } from "./workspaceStore";
-import { decodeRadiusJewelPaste, toEquippableJewel } from "../features/tree/jewelEval";
+import { buildCandidateSpec, decodeRadiusJewelPaste, toEquippableJewel } from "../features/tree/jewelEval";
 import {
   buildSocketTradeHandoff,
   consumeSocketTradeHandoff,
@@ -27,6 +27,7 @@ import {
   searchSocketsForJewel,
   searchSocketsForPassives,
   type SocketJewelCandidateInput,
+  type SocketJewelFilterOptions,
 } from "./jewelRadius";
 import type { UiCatalog, UiPassiveNode } from "./types";
 
@@ -35,6 +36,11 @@ const socket: UiPassiveNode = {
 };
 const keystone: UiPassiveNode = {
   ...socket, id: 2, kind: "keystone", name: "Avatar of Fire", x: 8000,
+};
+
+const leylines: UiPassiveNode = {
+  id: 36891, kind: "notable", asc: "Chronomancer", name: "Baryanic Leylines",
+  key: "baryanic_leylines", x: 0, y: 0, stats: ["Non-Unique Jewels have 40% increased Radius"],
 };
 
 const catalog = (passives: UiPassiveNode[] = []) => ({
@@ -110,16 +116,6 @@ test("variable rings exclude the center and include both boundaries", () => {
 });
 
 test("Baryanic Leylines expands non-unique jewel radius but leaves unique jewels unchanged", () => {
-  const baryanic: UiPassiveNode = {
-    id: 36891,
-    kind: "notable",
-    asc: "Chronomancer",
-    name: "Baryanic Leylines",
-    key: "baryanic_leylines",
-    x: 0,
-    y: 0,
-    stats: ["Non-Unique Jewels have 40% increased Radius"],
-  };
   const farNotable: UiPassiveNode = {
     id: 11366,
     kind: "notable",
@@ -129,7 +125,7 @@ test("Baryanic Leylines expands non-unique jewel radius but leaves unique jewels
     y: socket.y,
     stats: ["10% increased Lightning Damage"],
   };
-  const nodes = [socket, baryanic, farNotable];
+  const nodes = [socket, leylines, farNotable];
   const rareJewel = "Rarity: RARE\nTest Time-Lost\nTime-Lost Ruby\nRadius: Small";
   const uniqueJewel = "Rarity: UNIQUE\nAgainst the Darkness\nTime-Lost Diamond\nRadius: Small";
 
@@ -423,9 +419,14 @@ test("decodeRadiusJewelPaste does not count resolved radius grants as omitted an
   expect(effectDecoded.grants).toEqual([[840, true, "local_jewel_notable_passive_in_radius_effect_+%", 12]]);
 
   // If a radius jewel has a genuinely unresolved line and empty packet slots, unequipping cleans import_unsupported.
-  const equippable = toEquippableJewel({ ...decoded, omitted: 1 });
+  const partial = { ...decoded, omitted: 1 };
+  const equippable = toEquippableJewel(partial);
   const stage = createBlankStage(createBlankBuild("Witch"), "Stage 1");
   const equipped = replaceJewel(stage, 10, equippable.item, equippable.packet, equippable.omitted);
+  const preview = buildCandidateSpec(stage.build, [], {}, 10, [2, 10, 2], undefined, undefined, partial);
+  expect(preview).toEqual({ ...equipped.build, allocated_passives: [2, 10] });
+  expect(stage.build.socketed_jewels ?? []).toEqual([]);
+  expect(equipped.build.unique_radius_jewel_sockets).toEqual([10]);
   expect(equipped.build.import_unsupported).toHaveLength(1);
   const removed = replaceJewel(equipped, 10);
   expect(removed.build.import_unsupported).toEqual([]);
@@ -444,46 +445,15 @@ test("decodeRadiusJewelPaste does not count resolved radius grants as omitted an
 });
 
 test("Socket -> Jewels candidate filtering handles family, radius/ring, mod+roll, price, Baryanic Leylines and From Nothing", () => {
-  const baryanic: UiPassiveNode = {
-    id: 36891,
-    kind: "notable",
-    asc: "Chronomancer",
-    name: "Baryanic Leylines",
-    key: "bl",
-    x: 0,
-    y: 0,
-    stats: ["Non-Unique Jewels have 40% increased Radius"],
-  };
-  const nearNotable: UiPassiveNode = {
-    id: 10,
-    kind: "notable",
-    name: "Pure Power",
-    key: "pp",
-    x: socket.x + 400,
-    y: socket.y,
-    stats: ["+10% Lightning Damage"],
-  };
-  const baryanicNotable: UiPassiveNode = {
-    id: 11,
-    kind: "notable",
-    name: "Stormcharged",
-    key: "sc",
-    x: socket.x + 1100,
-    y: socket.y,
-    stats: ["+20% Crit"],
-  };
-  const nearKeystoneNotable: UiPassiveNode = {
-    id: 12,
-    kind: "notable",
-    name: "Fire Mastery",
-    key: "fm",
-    x: keystone.x + 200,
-    y: keystone.y,
-    stats: ["+15% Fire Damage"],
-  };
-  const nodes = [socket, keystone, baryanic, nearNotable, baryanicNotable, nearKeystoneNotable];
+  const baryanic = { ...leylines, key: "bl" };
+  const nodes: UiPassiveNode[] = [
+    socket, keystone, baryanic,
+    { ...socket, id: 10, kind: "notable", name: "Pure Power", key: "pp", x: socket.x + 400, stats: ["+10% Lightning Damage"] },
+    { ...socket, id: 11, kind: "notable", name: "Stormcharged", key: "sc", x: socket.x + 1100, stats: ["+20% Crit"] },
+    { ...keystone, id: 12, kind: "notable", name: "Fire Mastery", key: "fm", x: keystone.x + 200, stats: ["+15% Fire Damage"] },
+  ];
   const cat = catalog(nodes);
-  const allocated = new Set([socket.id, baryanic.id, nearNotable.id, baryanicNotable.id]);
+  const allocated = new Set([socket.id, baryanic.id, 10, 11]);
 
   const candidates: SocketJewelCandidateInput[] = [
     {
@@ -554,38 +524,18 @@ test("Socket -> Jewels candidate filtering handles family, radius/ring, mod+roll
   expect(classifyJewelFamily(candidates[5]!.rawText, candidates[5]!.baseName, candidates[5]!.title)).toBe("ruby");
   expect(parseListingPriceLine("Rarity: RARE\nRuby\nNote: ~price 4.5 divine")).toEqual({ amount: 4.5, currency: "divine" });
 
-  // Base / family filter
-  const onlyRuby = filterSocketJewelCandidates({
-    socket, candidates, catalog: cat, allocated, filters: { family: "ruby" },
-  });
-  expect(onlyRuby.map((m) => m.candidate.id)).toEqual(["std-ruby"]);
-
-  // Ring filter
-  const onlyRing = filterSocketJewelCandidates({
-    socket, candidates, catalog: cat, allocated, filters: { radius: "ring" },
-  });
+  const search = (filters: SocketJewelFilterOptions, items = candidates) =>
+    filterSocketJewelCandidates({ socket, candidates: items, catalog: cat, allocated, filters });
+  expect(search({ family: "ruby" }).map((m) => m.candidate.id)).toEqual(["std-ruby"]);
+  const onlyRing = search({ radius: "ring" });
   expect(onlyRing.map((m) => m.candidate.id)).toEqual(["cm-ring"]);
   expect(onlyRing[0]!.circle?.inner).toBe(924);
 
-  // Mod text + min roll + max price (vault jewels are never excluded by maxPrice)
-  const lifeHighAffordable = filterSocketJewelCandidates({
-    socket,
-    candidates,
-    catalog: cat,
-    allocated,
-    filters: { modQuery: "Maximum Life", minRoll: 4, maxPrice: 10, priceCurrency: "divine" },
-  });
-  expect(lifeHighAffordable.map((m) => m.candidate.id)).toEqual(["atd-cheap", "std-ruby"]);
-
-  // Higher minRoll excludes atd-cheap (4%) while keeping std-ruby (15%)
-  const lifeMin10 = filterSocketJewelCandidates({
-    socket,
-    candidates,
-    catalog: cat,
-    allocated,
-    filters: { modQuery: "maximum life", minRoll: 10, maxPrice: 10 },
-  });
-  expect(lifeMin10.map((m) => m.candidate.id)).toEqual(["std-ruby"]);
+  // Vault jewels have no listing price. Roll filters apply to both sources.
+  const affordable = search({ modQuery: "Maximum Life", minRoll: 4, maxPrice: 10, priceCurrency: "divine" });
+  expect(affordable.map((m) => m.candidate.id)).toEqual(["atd-cheap", "std-ruby"]);
+  const high = search({ modQuery: "maximum life", minRoll: 10, maxPrice: 10 });
+  expect(high.map((m) => m.candidate.id)).toEqual(["std-ruby"]);
 
   // Unpriced pasted listings must NOT bypass maxPrice or specific priceCurrency, and mixed currencies never mix under maxPrice with currency="any"
   const unpricedAndMixed: SocketJewelCandidateInput[] = [
@@ -610,98 +560,35 @@ test("Socket -> Jewels candidate filtering handles family, radius/ring, mod+roll
       price: { amount: 2, currency: "chaos" },
     },
   ];
-  const divOnly = filterSocketJewelCandidates({
-    socket,
-    candidates: unpricedAndMixed,
-    catalog: cat,
-    allocated,
-    filters: { maxPrice: 5, priceCurrency: "divine" },
-  });
-  expect(divOnly.filter((m) => m.candidate.source === "paste").map((m) => m.candidate.id)).toEqual(["atd-cheap"]);
+  const pasted = (filters: SocketJewelFilterOptions) => search(filters, unpricedAndMixed)
+    .filter((m) => m.candidate.source === "paste")
+    .map((m) => m.candidate.id);
+  expect(pasted({ maxPrice: 5, priceCurrency: "divine" })).toEqual(["atd-cheap"]);
+  expect(pasted({ priceCurrency: "chaos" })).toEqual(["chaos-paste"]);
+  expect(pasted({ maxPrice: 5, priceCurrency: "any" })).toEqual([]);
 
-  const currencyOnly = filterSocketJewelCandidates({
-    socket,
-    candidates: unpricedAndMixed,
-    catalog: cat,
-    allocated,
-    filters: { priceCurrency: "chaos" },
-  });
-  expect(currencyOnly.filter((m) => m.candidate.source === "paste").map((m) => m.candidate.id)).toEqual(["chaos-paste"]);
-
-  const mixedAnyCurrencyMax = filterSocketJewelCandidates({
-    socket,
-    candidates: unpricedAndMixed,
-    catalog: cat,
-    allocated,
-    filters: { maxPrice: 5, priceCurrency: "any" },
-  });
-  expect(mixedAnyCurrencyMax.filter((m) => m.candidate.source === "paste")).toEqual([]);
-
-  // Baryanic Leylines expands non-unique Time-Lost Ruby to cover baryanicNotable (1100), preserving baseRadius=840
-  const tlMatch = filterSocketJewelCandidates({
-    socket, candidates, catalog: cat, allocated, filters: { family: "time_lost" },
-  })[0]!;
+  // Baryanic Leylines expands non-unique Time-Lost Ruby to cover Stormcharged (1100), preserving baseRadius=840
+  const tlMatch = search({ family: "time_lost" })[0]!;
   expect(tlMatch.circle?.radius).toBe(1176);
   expect(tlMatch.baseRadius).toBe(840);
   expect(tlMatch.allocatedNotables.map((n) => n.id)).toEqual([10, 11]);
 
-  // From Nothing centers on Avatar of Fire and affects nearKeystoneNotable
-  const fnMatch = filterSocketJewelCandidates({
-    socket, candidates, catalog: cat, allocated, filters: { family: "from_nothing" },
-  })[0]!;
+  // From Nothing centers on Avatar of Fire and affects Fire Mastery.
+  const fnMatch = search({ family: "from_nothing" })[0]!;
   expect(fnMatch.circle?.keystoneCentered).toBe(true);
   expect(fnMatch.circle?.center.id).toBe(keystone.id);
   expect(fnMatch.affectedIds).toEqual([12]);
 });
 
 test("computeRefundJewelImpact detects covered nodes, socket removal, Baryanic Leylines shrink, and protected node exclusion", () => {
-  const baryanic: UiPassiveNode = {
-    id: 36891,
-    kind: "notable",
-    asc: "Chronomancer",
-    name: "Baryanic Leylines",
-    key: "bl",
-    x: 0,
-    y: 0,
-    stats: ["Non-Unique Jewels have 40% increased Radius"],
-  };
-  const insideNotable: UiPassiveNode = {
-    id: 10,
-    kind: "notable",
-    name: "Pure Power",
-    key: "pp",
-    x: socket.x + 300,
-    y: socket.y,
-    stats: ["+10% Damage"],
-  };
-  const insideSmall: UiPassiveNode = {
-    id: 11,
-    kind: "normal",
-    name: "Small Str",
-    key: "ss",
-    x: socket.x + 250,
-    y: socket.y,
-    stats: ["+5 Str"],
-  };
-  const outerBaryanicNotable: UiPassiveNode = {
-    id: 12,
-    kind: "notable",
-    name: "Far Power",
-    key: "fp",
-    x: socket.x + 1100,
-    y: socket.y,
-    stats: ["+12% Damage"],
-  };
-  const outsideNotable: UiPassiveNode = {
-    id: 99,
-    kind: "notable",
-    name: "Distant Notable",
-    key: "dn",
-    x: socket.x + 5000,
-    y: socket.y,
-    stats: ["+10% Armour"],
-  };
-  const nodes = [socket, baryanic, insideNotable, insideSmall, outerBaryanicNotable, outsideNotable];
+  const baryanic = { ...leylines, key: "bl" };
+  const nodes: UiPassiveNode[] = [
+    socket, baryanic,
+    { ...socket, id: 10, kind: "notable", name: "Pure Power", key: "pp", x: socket.x + 300, stats: ["+10% Damage"] },
+    { ...socket, id: 11, kind: "normal", name: "Small Str", key: "ss", x: socket.x + 250, stats: ["+5 Str"] },
+    { ...socket, id: 12, kind: "notable", name: "Far Power", key: "fp", x: socket.x + 1100, stats: ["+12% Damage"] },
+    { ...socket, id: 99, kind: "notable", name: "Distant Notable", key: "dn", x: socket.x + 5000, stats: ["+10% Armour"] },
+  ];
   const cat = catalog(nodes);
   const allocated = new Set([socket.id, baryanic.id, 10, 11, 12, 99]);
 
@@ -753,7 +640,7 @@ test("computeRefundJewelImpact detects covered nodes, socket removal, Baryanic L
     },
   ]);
 
-  // Refunding Baryanic Leylines shrinks non-unique Time-Lost jewel and drops outerBaryanicNotable
+  // Refunding Baryanic Leylines puts Far Power outside the non-unique jewel's radius.
   const rareRaw =
     "Rarity: RARE\nFoe Spark\nTime-Lost Ruby\nRadius: Small\nNotable Passive Skills in Radius have 12% increased Effect";
   const rareCircle = jewelCircle(socket, rareRaw, cat, undefined, { allocated, isUnique: false })!;

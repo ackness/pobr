@@ -124,72 +124,50 @@ export function JewelEditor({ socketId, jewel, filledSockets, draft, setDraft, s
   const pending = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => pending.current?.abort(), [build, draft, socketId, decodeItemText]);
 
-  const apply = async (rawText: string, item?: ParsedItemMeta) => {
+  const run = async (action: (signal: AbortSignal) => Promise<void>) => {
     pending.current?.abort();
-    if (item?.storedJewel) {
-      const controller = new AbortController();
-      pending.current = controller;
-      try {
-        if (!(await verifyJewelEquip(socketId, item, undefined, 0, controller.signal))) {
-          if (!controller.signal.aborted) notify(t("tree.notJewel"), "warning");
-          return;
-        }
-      } catch {
-        if (!controller.signal.aborted) notify(t("scenario.customModsFailed"), "negative");
-        return;
-      }
-      if (!controller.signal.aborted) setJewelSocket(socketId, item);
-      return;
-    }
-    const raw = rawText.trim();
-    if (!raw) return;
-    const parsed = item ?? parseJewelText(createEntryId("jwl"), raw);
-    const base = findItemBase(parsed, catalog, localeNames);
-    if (base && base.slot_group !== "jewel") return notify(t("tree.notJewel"), "warning");
     const controller = new AbortController();
     pending.current = controller;
-    const text = [...parsed.implicits, ...parsed.explicits].join("\n");
-    const language = detectModLocale(text, locale);
-    let lines;
     try {
-      lines = await decodeItemText(text, language, "jewel", controller.signal);
+      await action(controller.signal);
     } catch {
       if (!controller.signal.aborted) notify(t("scenario.customModsFailed"), "negative");
-      return;
     }
-    if (controller.signal.aborted) return;
-    const { slots, resolved, omitted } = resolveEquipmentLines(parsed, lines);
-    const packet = jewelPacket(parsed, base, slots, language, socketId);
-    try {
-      if (!(await verifyJewelEquip(socketId, parsed, packet, omitted, controller.signal))) {
-        if (!controller.signal.aborted) notify(t("tree.notJewel"), "warning");
-        return;
-      }
-    } catch {
-      if (!controller.signal.aborted) notify(t("scenario.customModsFailed"), "negative");
-      return;
-    }
-    if (controller.signal.aborted) return;
-    setJewelSocket(socketId, parsed, packet, omitted);
-    if (omitted) notify(t("scenario.customModsPartial", { count: resolved, skipped: omitted }), "warning");
-    else notify(t("items.pasteResolved", { count: resolved }), resolved ? "positive" : "warning");
   };
 
-  const swapFrom = async (source: number) => {
-    pending.current?.abort();
-    const controller = new AbortController();
-    pending.current = controller;
-    try {
-      if (!(await verifyJewelSwap(source, socketId, controller.signal))) {
-        if (!controller.signal.aborted) notify(t("tree.notJewel"), "warning");
-        return;
-      }
-    } catch {
-      if (!controller.signal.aborted) notify(t("scenario.customModsFailed"), "negative");
-      return;
+  const apply = (rawText: string, item?: ParsedItemMeta) => run(async (signal) => {
+    const raw = rawText.trim();
+    if (!raw && !item?.storedJewel) return;
+    const parsed = item ?? parseJewelText(createEntryId("jwl"), raw);
+    let packet;
+    let decoded;
+    if (!parsed.storedJewel) {
+      const base = findItemBase(parsed, catalog, localeNames);
+      if (base && base.slot_group !== "jewel") return notify(t("tree.notJewel"), "warning");
+      const text = [...parsed.implicits, ...parsed.explicits].join("\n");
+      const language = detectModLocale(text, locale);
+      const lines = await decodeItemText(text, language, "jewel", signal);
+      if (signal.aborted) return;
+      decoded = resolveEquipmentLines(parsed, lines);
+      packet = jewelPacket(parsed, base, decoded.slots, language, socketId);
     }
-    if (!controller.signal.aborted) swapJewelSockets(source, socketId);
-  };
+    const omitted = decoded?.omitted ?? 0;
+    const valid = await verifyJewelEquip(socketId, parsed, packet, omitted, signal);
+    if (signal.aborted) return;
+    if (!valid) return notify(t("tree.notJewel"), "warning");
+    setJewelSocket(socketId, parsed, packet, omitted);
+    if (!decoded) return;
+    const { resolved } = decoded;
+    if (omitted) notify(t("scenario.customModsPartial", { count: resolved, skipped: omitted }), "warning");
+    else notify(t("items.pasteResolved", { count: resolved }), resolved ? "positive" : "warning");
+  });
+
+  const swapFrom = (source: number) => run(async (signal) => {
+    const valid = await verifyJewelSwap(source, socketId, signal);
+    if (signal.aborted) return;
+    if (!valid) return notify(t("tree.notJewel"), "warning");
+    swapJewelSockets(source, socketId);
+  });
 
   const hasText = Boolean(jewel && (jewel.rawText || jewel.implicits.length || jewel.explicits.length));
 

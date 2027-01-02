@@ -4,16 +4,12 @@ import { cloneBuildSpec } from "./presets";
 import type { BuildSpec, EvalReport, SourcePacket, UnsupportedEntry } from "./types";
 import { createEntryId, type BuildStageEntry } from "./workspaceStore";
 
-function ensureSocketAllocated(build: BuildSpec, nodes: readonly number[]): BuildSpec {
-  const allocated = new Set(build.allocated_passives ?? []);
-  let changed = false;
-  for (const id of nodes) {
-    if (!allocated.has(id)) {
-      allocated.add(id);
-      changed = true;
-    }
-  }
-  return changed ? { ...build, allocated_passives: [...allocated] } : build;
+export function allocateJewelPath(build: BuildSpec, nodes?: readonly number[] | null): BuildSpec {
+  if (!nodes?.length) return build;
+  const allocated = new Set(build.allocated_passives);
+  const count = allocated.size;
+  for (const id of nodes) allocated.add(id);
+  return allocated.size === count ? build : { ...build, allocated_passives: [...allocated] };
 }
 
 function copySocketPayload(build: BuildSpec, from: number, to: number): BuildSpec {
@@ -36,7 +32,7 @@ function copySocketPayload(build: BuildSpec, from: number, to: number): BuildSpe
     next.unique_radius_jewel_sockets = (next.unique_radius_jewel_sockets ?? []).filter((id) => id !== to);
     if (uniqueRadius) next.unique_radius_jewel_sockets.push(to);
   }
-  return ensureSocketAllocated(next, [to]);
+  return allocateJewelPath(next, [to]);
 }
 
 export function equipPlacementProbe(
@@ -47,7 +43,7 @@ export function equipPlacementProbe(
   omitted = 0,
 ): Array<[BuildSpec, number]> {
   const next = replaceJewel(stage, node, item, packet, omitted);
-  return [[ensureSocketAllocated(next.build, [node]), node]];
+  return [[allocateJewelPath(next.build, [node]), node]];
 }
 
 export function swapPlacementProbes(build: BuildSpec, from: number, to: number): Array<[BuildSpec, number]> {

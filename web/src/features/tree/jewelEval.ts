@@ -1,17 +1,14 @@
 import type { CatalogIndex } from "../../engine/catalog";
 import { findItemBase, parseJewelText, resolveEquipmentLines } from "../../engine/equipment";
 import { RADIUS_GRANT_PREFIX } from "../../engine/format";
-import { hasInvalidSinisterJewel, replaceJewel, swapJewels } from "../../engine/jewels";
+import { allocateJewelPath, hasInvalidSinisterJewel, replaceJewel, swapJewels } from "../../engine/jewels";
 import type { JewelSocketMatch } from "../../engine/jewelRadius";
 import { detectModLocale, type ParsedItemMeta } from "../../engine/pobXmlMeta";
-import { cloneBuildSpec } from "../../engine/presets";
 import type {
   BuildSpec,
   EngineAdapter,
   EvalReport,
-  LineDecode,
   MetricId,
-  SlotKind,
   SourcePacket,
 } from "../../engine/types";
 import { createEntryId, type BuildStageEntry } from "../../engine/workspaceStore";
@@ -54,13 +51,6 @@ export function jewelPacket(
   };
 }
 
-type DecodeFn = (
-  text: string,
-  locale: Locale,
-  slot: SlotKind,
-  signal?: AbortSignal,
-) => Promise<LineDecode[]>;
-
 export async function decodeRadiusJewelPaste(
   raw: string,
   targetSocket: number,
@@ -68,7 +58,7 @@ export async function decodeRadiusJewelPaste(
   locale: Locale,
   catalog: CatalogIndex | null,
   localeNames: Parameters<typeof findItemBase>[2],
-  decodeItemText: DecodeFn,
+  decodeItemText: NonNullable<EngineAdapter["decodeItemText"]>,
   signal?: AbortSignal,
 ): Promise<DecodedPasteJewel> {
   const parsed = parseJewelText(createEntryId("jwl"), raw);
@@ -200,39 +190,19 @@ export function buildCandidateSpec(
     id: "probe",
     name: "probe",
     updatedAt: 0,
-    build: cloneBuildSpec(baseBuild),
+    build: baseBuild,
     vaultItems: [...vaultItems],
-    jewelSocketItemIds: { ...jewelSocketItemIds },
+    jewelSocketItemIds,
   };
-  let nextSpec: BuildSpec;
   if (sourceSocketId != null) {
-    nextSpec = swapJewels(stage, sourceSocketId, target).build;
-  } else if (sourceItem?.storedJewel) {
-    nextSpec = replaceJewel(stage, target, sourceItem).build;
-  } else if (decodedPaste) {
-    nextSpec = replaceJewel(stage, target, decodedPaste.parsed, decodedPaste.packet, decodedPaste.omitted).build;
-    if (decodedPaste.grants.length > 0) {
-      nextSpec.radius_jewel_grants = [
-        ...(nextSpec.radius_jewel_grants ?? []).filter(([id]) => id !== target),
-        ...decodedPaste.grants.map((g): [number, number, boolean, string, number] => [target, ...g]),
-      ];
-      if (decodedPaste.parsed.rarity === "UNIQUE") {
-        nextSpec.unique_radius_jewel_sockets = [
-          ...(nextSpec.unique_radius_jewel_sockets ?? []).filter((id) => id !== target),
-          target,
-        ];
-      }
-    }
-  } else {
-    return null;
+    return allocateJewelPath(swapJewels(stage, sourceSocketId, target).build, path);
   }
-
-  if (path?.length) {
-    const allocated = new Set(nextSpec.allocated_passives ?? []);
-    for (const id of path) allocated.add(id);
-    nextSpec = { ...nextSpec, allocated_passives: [...allocated] };
-  }
-  return nextSpec;
+  const equip = sourceItem?.storedJewel
+    ? { item: sourceItem, packet: undefined, omitted: 0 }
+    : decodedPaste && toEquippableJewel(decodedPaste);
+  if (!equip) return null;
+  const next = replaceJewel(stage, target, equip.item, equip.packet, equip.omitted);
+  return allocateJewelPath(next.build, path);
 }
 
 export async function evaluateSocketPlacements(params: {

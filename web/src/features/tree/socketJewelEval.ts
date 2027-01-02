@@ -14,9 +14,7 @@ import type {
   BuildSpec,
   EngineAdapter,
   EvalReport,
-  LineDecode,
   MetricId,
-  SlotKind,
 } from "../../engine/types";
 import type { Locale } from "../../i18n/types";
 import {
@@ -56,13 +54,6 @@ export interface EvaluatedSocketJewel {
   decoded?: DecodedPasteJewel;
 }
 
-type DecodeFn = (
-  text: string,
-  locale: Locale,
-  slot: SlotKind,
-  signal?: AbortSignal,
-) => Promise<LineDecode[]>;
-
 function pctDelta(base: number | undefined, after: number | undefined): { delta: number; pct: number } {
   if (base == null || after == null) return { delta: 0, pct: 0 };
   const delta = after - base;
@@ -83,7 +74,7 @@ export async function evaluateJewelInSocket(params: {
   locale: Locale;
   catalog: CatalogIndex | null;
   localeNames: LocaleNameMaps | ((id: string) => string);
-  decodeItemText: DecodeFn;
+  decodeItemText: NonNullable<EngineAdapter["decodeItemText"]>;
   signal: AbortSignal;
 }): Promise<EvaluatedSocketJewel> {
   const {
@@ -106,22 +97,12 @@ export async function evaluateJewelInSocket(params: {
   const dpsMetric: MetricId = metric === "minion_dps" ? "minion_dps" : "combined_dps";
   const { candidate } = matched;
 
-  if (candidate.sourceSocketId === targetSocketId) {
-    return {
-      metricDelta: 0,
-      metricPct: 0,
-      dpsMetric,
-      dpsDelta: 0,
-      dpsPct: 0,
-      ehpDelta: 0,
-      ehpPct: 0,
-      lifeDelta: 0,
-      lifePct: 0,
-      complete: evalReport.complete,
-      illegal: false,
-      omitted: 0,
-    };
-  }
+  const unchanged = {
+    metricDelta: 0, metricPct: 0, dpsMetric, dpsDelta: 0, dpsPct: 0,
+    ehpDelta: 0, ehpPct: 0, lifeDelta: 0, lifePct: 0,
+    complete: evalReport.complete, illegal: false, omitted: 0,
+  };
+  if (candidate.sourceSocketId === targetSocketId) return unchanged;
 
   let decoded: DecodedPasteJewel | undefined;
   let omitted = 0;
@@ -149,23 +130,7 @@ export async function evaluateJewelInSocket(params: {
     candidate.item,
     decoded,
   );
-  if (!nextSpec) {
-    return {
-      metricDelta: 0,
-      metricPct: 0,
-      dpsMetric,
-      dpsDelta: 0,
-      dpsPct: 0,
-      ehpDelta: 0,
-      ehpPct: 0,
-      lifeDelta: 0,
-      lifePct: 0,
-      complete: evalReport.complete,
-      illegal: false,
-      omitted,
-      decoded,
-    };
-  }
+  if (!nextSpec) return { ...unchanged, omitted, decoded };
 
   const evalMetrics = Array.from(new Set<MetricId>([metric, dpsMetric, "ehp", "max_life"]));
   const report = await adapter.eval(nextSpec, evalMetrics, signal);
