@@ -389,8 +389,7 @@ impl CompanionPack {
                 || mv.flag(FlagId::CullingStrike, attack_ctx)
             {
                 let threshold = if mv.flag(FlagId::CullingStrike, attack_ctx) {
-                    (mv.snap.base_cull_threshold() * mv.mult(K::CullThreshold, attack_ctx))
-                        .clamp(0., 100.)
+                    mv.cull_threshold(attack_ctx)
                 } else {
                     0.
                 };
@@ -398,11 +397,7 @@ impl CompanionPack {
             }
         }
         if (attacking && dmg_mult > 0.) || has_legion {
-            let (explode_pct, explode_life) = mv.on_kill_explosions();
-            if explode_pct > 0. {
-                out.push(("minion_explode_on_kill_pct", explode_pct));
-                out.push(("minion_explode_enemy_life_pct", explode_life));
-            }
+            mv.report_minion_explosions(|k, v| out.push((k, v)));
         }
         out.push((
             "minion_aps",

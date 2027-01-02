@@ -282,6 +282,19 @@ impl super::ModView<'_> {
         self.mult(K::ArmourBreakAmount, ctx) * (1. + self.snap.mark.armour_break / 100.)
     }
 
+    /// Heavy Stun and Sand Disks scale break by rarity before any percentage cap.
+    pub(super) fn armour_break_by_rarity(self, ctx: T, amount: f64) -> f64 {
+        use super::ConditionKey::{EnemyMagic, EnemyRareOrUnique};
+        let rarity = if self.snap.has_cond(EnemyRareOrUnique) {
+            1.
+        } else if self.snap.has_cond(EnemyMagic) {
+            2.
+        } else {
+            3.
+        };
+        amount * self.armour_break_mult(ctx) * rarity
+    }
+
     // Break from damage uses the hit the enemy took. It cannot change that same hit.
     pub(super) fn armour_break(
         self,

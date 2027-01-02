@@ -751,16 +751,9 @@ impl ModView<'_> {
             }
             let sd_break = self.base(K::SandDiskArmourBreak, ctx);
             if sd_break > 0. && !self.flag(F::CannotBreakArmour, ctx) {
-                let rarity_mult = if self.snap.has_cond(crate::ConditionKey::EnemyRareOrUnique) {
-                    1.
-                } else if self.snap.has_cond(crate::ConditionKey::EnemyMagic) {
-                    2.
-                } else {
-                    3.
-                };
                 row.insert(
                     "sand_disk_armour_break".into(),
-                    sd_break * self.armour_break_mult(ctx) * rarity_mult,
+                    self.armour_break_by_rarity(ctx, sd_break),
                 );
             }
         }

@@ -479,7 +479,7 @@ impl StatSnapshot {
             .filter(|v| *v >= 0. && v.fract() == 0.)
     }
 
-    pub(crate) fn base_cull_threshold(&self) -> f64 {
+    fn base_cull_threshold(&self) -> f64 {
         if self.has_cond(ConditionKey::EnemyRare) {
             self.constants.culling_strike_rare_threshold
         } else if self.has_cond(ConditionKey::EnemyRareOrUnique) {
@@ -1723,6 +1723,10 @@ impl<'a> ModView<'a> {
     pub(super) fn immune(self, ctx: TagMask) -> bool {
         self.entries(ModKey::SelfImmunity, ctx)
             .any(|e| self.entry_value(e).is_some_and(|v| v > 0.))
+    }
+
+    pub(crate) fn cull_threshold(self, ctx: TagMask) -> f64 {
+        (self.snap.base_cull_threshold() * self.mult(ModKey::CullThreshold, ctx)).clamp(0., 100.)
     }
 
     /// Settles independent `(element, life_pct)` on-kill explosion buckets into

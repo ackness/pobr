@@ -369,6 +369,14 @@ impl super::ModView<'_> {
         }
     }
 
+    pub(crate) fn report_minion_explosions(self, mut put: impl FnMut(&'static str, f64)) {
+        let (chance, life) = self.on_kill_explosions();
+        if chance > 0. {
+            put("minion_explode_on_kill_pct", chance);
+            put("minion_explode_enemy_life_pct", life);
+        }
+    }
+
     pub(crate) fn report_minion_armour_break(
         self,
         ctx: TagMask,
@@ -681,8 +689,7 @@ pub(super) fn evaluate_minion(
         if mv.flag(FlagId::CullingStrike, base_ctx) {
             report.insert(
                 "minion_cull_threshold_pct".into(),
-                (snap.base_cull_threshold() * mv.mult(ModKey::CullThreshold, base_ctx))
-                    .clamp(0., 100.),
+                mv.cull_threshold(base_ctx),
             );
         }
     }
@@ -693,11 +700,9 @@ pub(super) fn evaluate_minion(
         mv.report_minion_armour_break(base_ctx, Some(dealt_break), |name, val| {
             report.insert(name.into(), val);
         });
-        let (explode_pct, explode_life) = mv.on_kill_explosions();
-        if explode_pct > 0. {
-            report.insert("minion_explode_on_kill_pct".into(), explode_pct);
-            report.insert("minion_explode_enemy_life_pct".into(), explode_life);
-        }
+        mv.report_minion_explosions(|name, val| {
+            report.insert(name.into(), val);
+        });
     }
 
     let mut aps = base_aps.max(0.0) * mv.mult(ModKey::Speed, base_ctx);

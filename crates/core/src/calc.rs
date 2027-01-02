@@ -1353,9 +1353,7 @@ fn finalize_combined_dps(
         0.
     };
     if cull > 0. && build.can_hit() && hit_dps > 0. {
-        let threshold = (player.snap.base_cull_threshold()
-            * player.mult(ModKey::CullThreshold, skill_ctx))
-        .clamp(0., 100.);
+        let threshold = player.cull_threshold(skill_ctx);
         skill_use.insert("cull_threshold_pct".into(), threshold);
         if cull * threshold < 100. {
             raw_dps /= 1. - cull * threshold / 100.;
@@ -2615,16 +2613,9 @@ fn stage3_hand_hits(
         .max(0.);
     let can_heavy_stun = hands.iter().any(|h| h.hit.stun_buildup > 0.);
     if heavy_stun_break > 0. && build.can_hit() && can_heavy_stun {
-        // Official PoE2 Armour Break scales 3x vs Normal and 2x vs Magic monsters.
-        let rarity_mult = if snap.has_cond(ConditionKey::EnemyRareOrUnique) {
-            1.
-        } else if snap.has_cond(ConditionKey::EnemyMagic) {
-            2.
-        } else {
-            3.
-        };
-        let pct =
-            (heavy_stun_break * p.armour_break_mult(default_ctx) * rarity_mult).clamp(0., 100.);
+        let pct = p
+            .armour_break_by_rarity(default_ctx, heavy_stun_break)
+            .clamp(0., 100.);
         if pct > 0. {
             row.insert("armour_break_on_heavy_stun_pct".into(), pct);
             if let Some(armour) = build.scenario.enemy_armour.filter(|&a| a > 0.) {

@@ -663,7 +663,7 @@ impl BuffInput {
                 }
             }
             let (reject_spread, missing_wither_threshold) =
-                report_settled_buff_hit(build, p, own, snap, tags, &hands, can_ignite, row);
+                report_settled_buff_hit(build, p, own, tags, &hands, can_ignite, row);
             (sources, reject_spread, missing_wither_threshold)
         } else {
             (T::NONE, false, false)
@@ -725,17 +725,16 @@ impl BuffInput {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn report_settled_buff_hit(
     build: &BuildSpec,
     p: crate::calc::ModView<'_>,
     own: crate::calc::ModView<'_>,
-    snap: &StatSnapshot,
     tags: T,
     hands: &[ProjectedHand],
     can_ignite: bool,
     row: &mut BTreeMap<String, f64>,
 ) -> (bool, bool) {
+    let snap = p.snap;
     let affects = |key, kind| own.entries(key, tags | kind).next().is_some();
     let local_spread_dm = hands
         .iter()
@@ -904,7 +903,7 @@ fn report_settled_buff_hit(
     if affects(K::Flag(crate::FlagId::CullingStrike), T::NONE) || affects(K::CullThreshold, T::NONE)
     {
         let threshold = if p.flag(crate::FlagId::CullingStrike, tags) {
-            (snap.base_cull_threshold() * p.mult(K::CullThreshold, tags)).clamp(0., 100.)
+            p.cull_threshold(tags)
         } else {
             0.
         };
