@@ -3,6 +3,7 @@
 //! Any unknown ID, duplicate weapon slot, or missing primary scaling row is recorded explicitly
 //! as an `UnsupportedEntry` (fail-closed).
 
+mod active_buffs;
 pub(crate) mod affinity;
 mod buff_grants;
 mod curses;
@@ -1340,11 +1341,13 @@ fn global_buff_source(
     flags & (PKT_PLAYER | PKT_MINION | PKT_SKILL_SRC) == PKT_PLAYER
 }
 
+type GlobalSupports<'a> = BTreeMap<&'a str, Option<&'a str>>;
+type PlayerSupport<'a> = (String, &'a crate::SkillStatSetRecord, Vec<StatSlot>);
 type BuffLinks<'a> = BTreeMap<&'a str, &'a crate::SkillStatSetRecord>;
 
 #[derive(Default)]
 struct BuffBonus<'a> {
-    player: Vec<(String, &'a crate::SkillStatSetRecord, Vec<StatSlot>)>,
+    player: Vec<PlayerSupport<'a>>,
     local: LocalBonuses,
     granted: Option<(&'a crate::SkillStatSetRecord, LocalBonuses)>,
     gem: gems::Bonus,
@@ -2441,7 +2444,7 @@ impl<'a> ResolveCtx<'a> {
 
     fn resolve_linked_supports(
         &mut self,
-        global_supports: &mut BTreeMap<&'a str, Option<&'a str>>,
+        global_supports: &mut GlobalSupports<'a>,
     ) -> gems::Bonuses<'a> {
         let pack = self.pack;
         if self.out.linked_supports.is_empty()
@@ -3206,460 +3209,6 @@ impl<'a> ResolveCtx<'a> {
         self.strip_sums([key])[0]
     }
 
-    fn resolve_active_buffs(
-        &mut self,
-        mut gems: gems::Bonuses<'a>,
-        global_supports: &mut BTreeMap<&'a str, Option<&'a str>>,
-        tactician_buff: Option<&str>,
-    ) -> (Vec<BuffInput>, f64) {
-        use crate::rules::ConditionKey as C;
-        // Consume banner effect modifiers even when no banner buff is active.
-        let [
-            gen_b,
-            def_b,
-            war_b,
-            dread_b,
-            banner_res_all,
-            banner_life_regen,
-        ] = self.strip_sums([
-            "banner_aura_effect_+%",
-            "defiance_banner_aura_effect_+%",
-            "war_banner_aura_effect_+%",
-            "dread_banner_aura_effect_+%",
-            "base_banner_resist_all_elements_%_to_apply",
-            "base_banner_life_regeneration_rate_per_minute_%_to_apply",
-        ]);
-        let pack = self.pack;
-        let has_tactician_aura = tactician_buff.is_some_and(|id| {
-            pack.buff_templates
-                .get(id)
-                .is_some_and(|t| !t.stats.is_empty())
-        }) && self.out.packets.iter().any(|p| {
-            global_buff_source(p, &self.out.packet_targets, self.out.minion.as_ref())
-                && p.slots.iter().any(|s| {
-                    s.stat_id == "tactician_grants_aura_to_deployed_totems" && s.value == 1.
-                })
-        });
-        let mut buffs = Vec::new();
-        let detached_main_refractive = self.take_main_banner_refractive(global_supports);
-        if self.out.active_buffs.is_empty()
-            && self.out.active_buff_qualities.is_empty()
-            && self.out.active_buff_supports.is_empty()
-            && self.out.meta_links.is_empty()
-            && detached_main_refractive.is_empty()
-        {
-            self.strip_sum("curse_effect_+%");
-            let aura_eff = if has_tactician_aura {
-                self.strip_sum("aura_effect_+%")
-            } else {
-                0.0
-            };
-            return (buffs, aura_eff);
-        }
-        let banner_planted = self.out.scenario.conditions.contains(&C::BannerPlanted);
-        let mut links = self.buff_links();
-        self.apply_meta_supports(&mut gems, &links);
-        let mut seen = BTreeMap::new();
-        let mut legacy_banner_active = false;
-        let mut main_legacy_active = false;
-        let conditions = &self.out.scenario.conditions;
-        let nearby = self.out.minion.is_some()
-            && (conditions.contains(&C::HasAllyInPresence)
-                || conditions.contains(&C::CompanionInPresence));
-        let mut refractive = RefractivePlating::default();
-        let mut qual_map = BTreeMap::new();
-        for (id, q) in &self.out.active_buff_qualities {
-            if qual_map.insert(id.clone(), *q).is_some_and(|p| p != *q) {
-                let k = format!("active_buff_q:{id}");
-                self.unsup
-                    .log(k, id, f64::from(*q), "conflicting_duplicate_buff");
-            }
-        }
-        let mut has_aura = has_tactician_aura;
-        let mut has_offering = false;
-        let mut has_pack_buff = false;
-        let mut has_curse = false;
-        for (id, _) in &self.out.active_buffs {
-            has_aura |= self.out.meta_links.contains_key(id);
-            has_offering |= BuffInput::is_offering(id);
-            if let Some(set) = pack.primary_skill_set(id) {
-                has_aura |= has_ci(&set.skill_types, "Aura") || has_ci(&set.skill_types, "Banner");
-                has_curse |= has_ci(&set.skill_types, "AppliesCurse");
-                has_pack_buff |= set.pack_member.is_some();
-            }
-        }
-        let aura_eff = if has_aura {
-            self.strip_sum("aura_effect_+%")
-        } else {
-            0.
-        };
-        let offering_eff = if has_offering {
-            self.strip_sum("offering_spells_effect_+%")
-        } else {
-            0.
-        };
-        let mut curses = curses::Curses::new(self, has_curse);
-        let has_ci_buff = packet_sum(&self.out.packets, "keystone_chaos_inoculation") > 0.0;
-        for (eff, base_lvl) in self.out.active_buffs.clone() {
-            if has_ci_buff
-                && pack.primary_skill_set(&eff).is_some_and(|s| {
-                    s.has_stat(pack.find_skill_level(&eff, 0, base_lvl), |k| {
-                        k == DEMON_DAMAGE
-                    })
-                })
-            {
-                continue;
-            }
-            let inst = format!("active_buff:{eff}:{base_lvl}");
-            if let Some(prev) = seen.insert(eff.clone(), base_lvl) {
-                if prev != base_lvl {
-                    self.unsup.log(
-                        inst,
-                        &eff,
-                        f64::from(base_lvl),
-                        "conflicting_duplicate_buff",
-                    );
-                }
-                continue;
-            }
-            let Some((owner, ss)) = pack.buff_set(&eff) else {
-                self.unsup.log(
-                    inst,
-                    format!("active_buff:{eff}"),
-                    f64::from(base_lvl),
-                    "unknown_active_buff",
-                );
-                continue;
-            };
-            // The selected attack uses its main links. Other attacks need an observed window.
-            if let Some(var) = crate::calc::buffs::debuff_input(owner) {
-                if self.out.selected_skill_id() == Some(&owner.effect_id) {
-                    continue;
-                }
-                if !self.out.scenario.vars.contains_key(&var) {
-                    self.trace.record(&inst, || SourceRoute::NeedsInput { var });
-                    // A limit and the explosion can be measured before the first exposure pulse.
-                    if !has_ci(&owner.skill_types, "Limit") {
-                        if self.trace.0.is_some()
-                            && let Some(group) = links.get(eff.as_str())
-                        {
-                            for sup in group.keys() {
-                                self.trace.record(&format!("buff_support:{eff}:{sup}"), || {
-                                    SourceRoute::NeedsInput { var }
-                                });
-                            }
-                        }
-                        continue;
-                    }
-                }
-            }
-            let mut skill = std::borrow::Cow::Borrowed(ss);
-            let meta = if let Some(link) = self.out.meta_links.get(&eff) {
-                let Some(meta) = gems.meta_aura(pack, link, &mut skill) else {
-                    self.unsup.log0(&inst, &link.0, "invalid_meta_link");
-                    continue;
-                };
-                Some(meta)
-            } else {
-                None
-            };
-            let ss = skill.as_ref();
-            let (aura_radius, legacy) = match meta.map(|m| m.effect) {
-                Some(gems::AuraEffect::Curse { radius, .. }) => (Some(radius), None),
-                Some(gems::AuraEffect::Banner {
-                    multiplier,
-                    area_penalty,
-                }) => (None, Some((multiplier, area_penalty))),
-                None => (None, None),
-            };
-            let sups = links.remove(eff.as_str()).unwrap_or_default();
-            // Projected primary gems already carry their effective level and quality.
-            let projected = !self.out.is_detached_from_meta()
-                && !self.superseded_main_banner
-                && self.out.skill_parent.is_none()
-                && (projects_buff(owner) || self.out.meta_links.contains_key(&eff))
-                && self.out.selected_skill_id() == Some(&eff);
-            let group_gem = (!projected).then(|| gems.for_group(&eff));
-            let bonus = self.buff_bonus(owner, ss, base_lvl, group_gem, sups, meta);
-            let u = &mut *self.unsup;
-            let mut gem = bonus.gem;
-            if let Some(g) = group_gem {
-                gem.merge(g);
-            }
-            let Some(lv_rec) = gem.record(pack, &ss.effect_id, 0, base_lvl) else {
-                u.log(
-                    inst.clone(),
-                    inst,
-                    f64::from(base_lvl),
-                    "unknown_skill_level",
-                );
-                continue;
-            };
-            let lvl = lv_rec.level;
-            if ss.effect_id != eff
-                && self
-                    .out
-                    .active_buffs
-                    .iter()
-                    .any(|(id, _)| id == &ss.effect_id)
-            {
-                u.log0(inst, &eff, "duplicate_granted_buff");
-                continue;
-            }
-            let (is_banner, is_curse) = (
-                has_ci(&ss.skill_types, "Banner"),
-                has_ci(&ss.skill_types, "AppliesCurse"),
-            );
-            if has_ci(&ss.skill_types, "Shapeshift") {
-                self.out.scenario.conditions.insert(C::Shapeshifted);
-            }
-            if legacy.is_some() {
-                legacy_banner_active = true;
-                main_legacy_active |= projected;
-            }
-            let inactive_banner = is_banner && !banner_planted && legacy.is_none();
-            let is_aura = has_ci(&ss.skill_types, "Aura")
-                && !is_banner
-                && !is_curse
-                && !ss.implicit_stats.iter().any(|s| s == "curse_apply_as_aura");
-            let is_herald = has_ci(&ss.skill_types, "Herald");
-            if is_herald {
-                self.out.scenario.conditions.insert(C::AffectedByHerald);
-                for (ty, ck) in [
-                    ("Fire", C::AffectedByHeraldAsh),
-                    ("Cold", C::AffectedByHeraldIce),
-                    ("Lightning", C::AffectedByHeraldThunder),
-                ] {
-                    if has_ci(&ss.skill_types, ty) {
-                        self.out.scenario.conditions.insert(ck);
-                    }
-                }
-            }
-            let quality = gem.quality(qual_map.get(&eff).copied().unwrap_or_default());
-            self.trace.record(&inst, || SourceRoute::BuffGem {
-                target: ss.effect_id.clone(),
-                level: lvl,
-                quality,
-            });
-            let q = i64::from(quality);
-            let mut all_stats = skill_stats(ss, Some(lv_rec), q);
-            let mut eff_aura = aura_eff + bonus.aura;
-            if (is_aura || is_banner || aura_radius.is_some())
-                && let Some(local) = all_stats.remove("aura_effect_+%")
-            {
-                eff_aura += local;
-                self.out.resolved_slots += usize::from(local != 0.);
-            }
-            let planted_standalone = banner_planted
-                && self
-                    .out
-                    .standalone_banners
-                    .get(&eff)
-                    .is_some_and(crate::StandaloneBanner::is_legacy);
-            // A planted banner can be distant. Presence only locates allies relative to the caster.
-            let shared = nearby
-                && ((legacy.is_some() && !planted_standalone)
-                    || (is_aura && has_ci(&ss.skill_types, "AffectsPresence")));
-            let buff_pct = if is_banner && !inactive_banner {
-                let spec = [
-                    ("base_skill_buff_armour_evasion_+%_final_to_apply", def_b),
-                    ("base_skill_buff_attack_damage_+%_final_to_apply", war_b),
-                    (
-                        "base_skill_buff_additional_maximum_all_elemental_resistances_%_to_apply",
-                        dread_b,
-                    ),
-                ]
-                .into_iter()
-                .find_map(|(k, v)| lv_rec.level_stats.iter().any(|(s, _)| s == k).then_some(v))
-                .unwrap_or(0.0);
-                // When a standalone copy of the same banner is also planted, its unpenalized
-                // aura supersedes Enduring Legacy's reduced-magnitude copy (same banner never stacks).
-                let legacy_mult = if planted_standalone {
-                    1.
-                } else {
-                    legacy.map_or(1., |(multiplier, _)| multiplier)
-                };
-                (100. + eff_aura + gen_b + spec).max(0.) * legacy_mult
-            } else if is_aura {
-                (100. + eff_aura).max(0.)
-            } else if is_herald {
-                100. * bonus.herald_mult
-            } else if BuffInput::is_offering(&ss.effect_id) {
-                (100. + offering_eff + bonus.offering).max(0.)
-            } else {
-                100.
-            };
-            let mut grants = buff_grants::BuffGrants {
-                pct: buff_pct,
-                banner: is_banner,
-                aura: is_aura,
-                shared,
-                player: Vec::new(),
-                nearby: Vec::new(),
-            };
-            // A single support may appear on every child of the same meta gem.
-            let host = meta.map_or(owner, |m| m.host);
-            if inactive_banner {
-                if self.trace.0.is_some() {
-                    for (id, ..) in &bonus.player {
-                        self.trace.record(id, || SourceRoute::UnplantedBanner);
-                    }
-                }
-            } else {
-                let player =
-                    refractive.extract(is_banner, &host.effect_id, bonus.player, self.trace);
-                self.emit_buff_player_supports(global_supports, &host.effect_id, lvl, player);
-            }
-            let grant = bonus.granted.filter(|(set, local)| {
-                !local.is_empty()
-                    || Shade::source(set, pack)
-                    || has_ci(&set.skill_types, "Hit")
-                    || has_ci(&set.skill_types, "Travel") && has_ci(&set.skill_types, "Cooldown")
-            });
-            if let Some((set, local)) = grant {
-                self.push_granted_buff(&mut buffs, &inst, lvl, q, &mut all_stats, set, local);
-            }
-            for id in &ss.implicit_stats {
-                if !is_metadata_implicit(id) && !buff_grants::ignored(id) {
-                    all_stats.entry(id).or_insert(1.);
-                }
-            }
-            let mut local = bonus.local;
-            if is_aura && all_stats.remove("skill_chill_magnitude_is_aura_magnitude") == Some(1.) {
-                local.set_aura_chill_pct(buff_pct);
-            }
-            if BuffInput::is_offering(&ss.effect_id) {
-                local.offering_effect_pct = buff_pct;
-            }
-            if has_ci(&owner.skill_types, "HasReservation") {
-                local.reservation = Some(reservation::tags(&owner.skill_types));
-            }
-            if self.forge.is_some_and(|grant| grant.skill == eff)
-                && all_stats.remove(Cadigan::MARKER).is_some()
-            {
-                local.waive_base_reservation();
-            }
-            let glory = has_ci(&ss.skill_types, "CanGainGlory");
-            let charges = has_ci(&ss.skill_types, "GeneratesCharges");
-            let remnants = has_ci(&ss.skill_types, "GeneratesRemnants");
-            all_stats.retain(|id, v| {
-                !(glory && id.contains("glory")
-                    || charges && id.starts_with("chance_to_gain_1_more_")
-                    || remnants && id.starts_with("remnant_"))
-                    || !local.bind(&global_slot(*id, *v), ss, self.registry, pack, None)
-            });
-            if ss.pack_member.is_some() {
-                let is_active_pack =
-                    self.out.active_minion.is_some() && self.out.selected_skill_id() == Some(&eff);
-                if is_active_pack && self.companion_share.0 > 0. && local.share == 0. {
-                    local.share = self.companion_share.0;
-                    local.recoup = self.companion_share.1;
-                }
-                let key = "active_skill_minion_life_+%_final";
-                if let Some(value) = all_stats.remove(key) {
-                    let slot = global_slot(key, value);
-                    if is_active_pack {
-                        self.emit_skill(
-                            format!("summon:{eff}"),
-                            ss,
-                            vec![slot],
-                            Some(PKT_MINION | PKT_SKILL_SRC),
-                        );
-                    } else if !local.bind(&slot, ss, self.registry, pack, None) {
-                        all_stats.insert(key, value);
-                    }
-                }
-            }
-            if let Some((_, area_pen)) = legacy
-                && !planted_standalone
-            {
-                local.bind(
-                    &global_slot("enduring_legacy_banner_area_of_effect_+%_final", area_pen),
-                    ss,
-                    self.registry,
-                    pack,
-                    None,
-                );
-            }
-            let curse = is_curse.then(|| {
-                curses.prepare(
-                    &self.out.scenario,
-                    ss,
-                    &mut local,
-                    &mut all_stats,
-                    bonus.curse,
-                    aura_radius.map(|radius| (eff_aura, radius)),
-                )
-            });
-            if let Some(&value) = all_stats.get(CONFLUX_DAMAGE) {
-                local.conflux = Some(grants.scale(value));
-            }
-            if let Some(mut input) =
-                BuffInput::new(ss, lv_rec, q, &mut all_stats, local, pack, self.registry)
-            {
-                if eff != ss.effect_id {
-                    self.trace.record(&inst, || SourceRoute::GrantedBuff {
-                        target: ss.effect_id.clone(),
-                    });
-                }
-                input.cap_stages(self.out, pack, self.unsup);
-                buffs.push(input);
-            }
-            if inactive_banner {
-                continue;
-            }
-            if is_banner {
-                grants.add_banner(banner_res_all, banner_life_regen);
-            }
-            if let Some(curse) = curse {
-                if !curses.apply(self, &inst, curse, all_stats, &mut grants.player) {
-                    continue;
-                }
-            } else {
-                grants.apply(self, &inst, ss, all_stats, has_pack_buff);
-            }
-            grants.emit(self, inst, ss);
-        }
-
-        for (id, q) in qual_map {
-            if !seen.contains_key(&id)
-                && !self.out.life_reserved_groups.iter().any(|(s, ..)| s == &id)
-            {
-                let r = if pack.primary_skill_set(&id).is_none() {
-                    "unknown_active_buff"
-                } else {
-                    "orphan_buff_quality"
-                };
-                self.unsup
-                    .log(format!("active_buff_q:{id}"), &id, f64::from(q), r);
-            }
-        }
-        for (target, (host, level)) in &self.out.meta_links {
-            if !seen.contains_key(target) {
-                self.unsup.log(
-                    format!("meta_link:{target}"),
-                    host,
-                    f64::from(*level),
-                    "orphan_meta_link",
-                );
-            }
-        }
-        if legacy_banner_active {
-            self.out.scenario.conditions.insert(C::BannerPlanted);
-        }
-        if banner_planted || main_legacy_active {
-            for (host_id, id, sup, slots) in detached_main_refractive {
-                refractive.record(host_id, id, sup, &slots, self.trace);
-            }
-        } else if self.trace.0.is_some() {
-            for (_, id, ..) in detached_main_refractive {
-                self.trace.record(&id, || SourceRoute::UnplantedBanner);
-            }
-        }
-        refractive.emit(self);
-        (buffs, aura_eff)
-    }
-
     fn resolve_monster_level(&mut self, level: u16) {
         let Some(m) = self.pack.monster_level(level) else {
             let (i, s) = (format!("monster:{level}"), format!("monster_level:{level}"));
@@ -3684,7 +3233,7 @@ impl<'a> ResolveCtx<'a> {
 
     fn take_main_banner_refractive(
         &mut self,
-        global_supports: &mut BTreeMap<&'a str, Option<&'a str>>,
+        global_supports: &mut GlobalSupports<'a>,
     ) -> Vec<(
         &'a str,
         String,
@@ -3709,61 +3258,47 @@ impl<'a> ResolveCtx<'a> {
         let mut out = Vec::new();
         let targets = &mut self.out.packet_targets;
         let seen = &mut self.seen_ids;
-        self.out.packets.retain(|pkt| {
-            let is_skill_src = targets
-                .get(&pkt.instance_id.0)
-                .is_some_and(|&m| m & PKT_SKILL_SRC != 0);
-            let SourceDomain::Skill { effect_id, .. } = &pkt.domain else {
+        let mut keep = |packet: &mut SourcePacket, explicit: Option<&str>| {
+            let id = &packet.instance_id;
+            // Raw packets need an explicit skill target. A support row supplies its own identity.
+            if explicit.is_none() && !targets.get(&id.0).is_some_and(|&m| m & PKT_SKILL_SRC != 0) {
                 return true;
-            };
-            let Some(sup) = pack
-                .primary_skill_set(effect_id)
-                .filter(|s| is_skill_src && is_banner_refractive_plating(s, &pkt.slots))
+            }
+            let support = explicit
+                .and_then(|id| pack.primary_skill_set(id))
+                .or_else(|| {
+                    let SourceDomain::Skill { effect_id, .. } = &packet.domain else {
+                        return None;
+                    };
+                    pack.primary_skill_set(effect_id)
+                });
+            let Some(support) = support.filter(|s| is_banner_refractive_plating(s, &packet.slots))
             else {
                 return true;
             };
-            targets.remove(&pkt.instance_id.0);
-            seen.remove(&pkt.instance_id);
-            if global_supports.get(sup.effect_id.as_str()) == Some(&main_host) {
-                global_supports.remove(sup.effect_id.as_str());
+            targets.remove(&id.0);
+            seen.remove(id);
+            let key = support.effect_id.as_str();
+            if global_supports.get(key) == Some(&main_host) {
+                global_supports.remove(key);
             }
-            out.push((host_id, pkt.instance_id.0.clone(), sup, pkt.slots.clone()));
+            let id = std::mem::take(&mut packet.instance_id.0);
+            out.push((host_id, id, support, std::mem::take(&mut packet.slots)));
             false
-        });
-        self.out.supports.retain(|sup_spec| {
-            let by_id = pack.primary_skill_set(&sup_spec.id);
-            let by_dom = match &sup_spec.packet.domain {
-                SourceDomain::Skill { effect_id, .. } => pack.primary_skill_set(effect_id),
-                _ => None,
-            };
-            let Some(sup) = by_id
-                .or(by_dom)
-                .filter(|s| is_banner_refractive_plating(s, &sup_spec.packet.slots))
-            else {
-                return true;
-            };
-            targets.remove(&sup_spec.packet.instance_id.0);
-            seen.remove(&sup_spec.packet.instance_id);
-            if global_supports.get(sup.effect_id.as_str()) == Some(&main_host) {
-                global_supports.remove(sup.effect_id.as_str());
-            }
-            out.push((
-                host_id,
-                sup_spec.packet.instance_id.0.clone(),
-                sup,
-                sup_spec.packet.slots.clone(),
-            ));
-            false
-        });
+        };
+        self.out.packets.retain_mut(|p| keep(p, None));
+        self.out
+            .supports
+            .retain_mut(|s| keep(&mut s.packet, Some(&s.id)));
         out
     }
 
     fn emit_buff_player_supports(
         &mut self,
-        global_supports: &mut BTreeMap<&'a str, Option<&'a str>>,
+        global_supports: &mut GlobalSupports<'a>,
         host_id: &'a str,
         lvl: u16,
-        player_supports: Vec<(String, &'a crate::SkillStatSetRecord, Vec<StatSlot>)>,
+        player_supports: Vec<PlayerSupport<'a>>,
     ) {
         for (id, support, player) in player_supports {
             if let Some(prev) = global_supports.insert(support.effect_id.as_str(), Some(host_id)) {
@@ -3779,7 +3314,6 @@ impl<'a> ResolveCtx<'a> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn push_granted_buff<'b>(
         &mut self,
         buffs: &mut Vec<BuffInput>,
@@ -3787,10 +3321,14 @@ impl<'a> ResolveCtx<'a> {
         lvl: u16,
         q: i64,
         all_stats: &mut BTreeMap<&'b str, f64>,
-        set: &'a crate::SkillStatSetRecord,
-        mut local: LocalBonuses,
+        (set, mut local): (&'a crate::SkillStatSetRecord, LocalBonuses),
     ) {
         let pack = self.pack;
+        let shade = Shade::source(set, pack);
+        let has = |kind| has_ci(&set.skill_types, kind);
+        if local.is_empty() && !(shade || has("Hit") || has("Travel") && has("Cooldown")) {
+            return;
+        }
         let Some(level) = pack.find_skill_level(&set.effect_id, 0, lvl) else {
             self.unsup.log(
                 inst.to_owned(),
@@ -3802,7 +3340,7 @@ impl<'a> ResolveCtx<'a> {
         };
         let mut stats = skill_stats(set, Some(level), q);
         // Parent quality can modify the entity created by its only grant.
-        if Shade::source(set, pack) {
+        if shade {
             all_stats.retain(|id, v| {
                 !crate::rules::dsl::SHADE_RULES
                     .iter()
@@ -3848,9 +3386,9 @@ impl<'a> RefractivePlating<'a> {
         &mut self,
         is_banner: bool,
         host_id: &'a str,
-        player_supports: Vec<(String, &'a crate::SkillStatSetRecord, Vec<StatSlot>)>,
+        player_supports: Vec<PlayerSupport<'a>>,
         trace: &mut SourceTrace,
-    ) -> Vec<(String, &'a crate::SkillStatSetRecord, Vec<StatSlot>)> {
+    ) -> Vec<PlayerSupport<'a>> {
         if !is_banner {
             return player_supports;
         }

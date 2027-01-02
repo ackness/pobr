@@ -2,10 +2,65 @@
 use std::collections::BTreeMap;
 
 use super::{
-    BaseRange, BuffInput, CONFLUX_DAMAGE, PKT_MINION, PKT_PLAYER, ResolveCtx, UnsupLog,
-    global_slot, has_ci,
+    BaseRange, BuffInput, CONFLUX_DAMAGE, Cadigan, LocalBonuses, PKT_MINION, PKT_PLAYER,
+    PKT_SKILL_SRC, ResolveCtx, UnsupLog, global_slot, has_ci, is_metadata_implicit, reservation,
 };
-use crate::{ScenarioVar as V, SkillStatSetRecord as Skill, StatSlot};
+use crate::{ScenarioVar as V, SkillLevelRecord, SkillStatSetRecord as Skill, StatSlot};
+
+pub(super) struct BannerEffects {
+    generic: f64,
+    defiance: f64,
+    war: f64,
+    dread: f64,
+    resist: f64,
+    regen: f64,
+}
+
+impl BannerEffects {
+    pub fn take(ctx: &mut ResolveCtx<'_>) -> Self {
+        // Consume banner effect modifiers even when no banner buff is active.
+        let [generic, defiance, war, dread, resist, regen] = ctx.strip_sums([
+            "banner_aura_effect_+%",
+            "defiance_banner_aura_effect_+%",
+            "war_banner_aura_effect_+%",
+            "dread_banner_aura_effect_+%",
+            "base_banner_resist_all_elements_%_to_apply",
+            "base_banner_life_regeneration_rate_per_minute_%_to_apply",
+        ]);
+        Self {
+            generic,
+            defiance,
+            war,
+            dread,
+            resist,
+            regen,
+        }
+    }
+
+    pub fn magnitude(&self, level: &SkillLevelRecord, aura: f64, multiplier: f64) -> f64 {
+        let specific = [
+            (
+                "base_skill_buff_armour_evasion_+%_final_to_apply",
+                self.defiance,
+            ),
+            ("base_skill_buff_attack_damage_+%_final_to_apply", self.war),
+            (
+                "base_skill_buff_additional_maximum_all_elemental_resistances_%_to_apply",
+                self.dread,
+            ),
+        ]
+        .into_iter()
+        .find_map(|(id, amount)| {
+            level
+                .level_stats
+                .iter()
+                .any(|(s, _)| s == id)
+                .then_some(amount)
+        })
+        .unwrap_or_default();
+        (100. + aura + self.generic + specific).max(0.) * multiplier
+    }
+}
 
 pub(super) struct BuffGrants {
     pub pct: f64,
@@ -17,6 +72,68 @@ pub(super) struct BuffGrants {
 }
 
 impl BuffGrants {
+    pub fn bind_local<'b>(
+        &self,
+        ctx: &mut ResolveCtx<'_>,
+        eff: &str,
+        owner: &Skill,
+        ss: &'b Skill,
+        stats: &mut BTreeMap<&'b str, f64>,
+        local: &mut LocalBonuses,
+    ) {
+        let pack = ctx.pack;
+        for id in &ss.implicit_stats {
+            if !is_metadata_implicit(id) && !ignored(id) {
+                stats.entry(id).or_insert(1.);
+            }
+        }
+        if self.aura && stats.remove("skill_chill_magnitude_is_aura_magnitude") == Some(1.) {
+            local.set_aura_chill_pct(self.pct);
+        }
+        if BuffInput::is_offering(&ss.effect_id) {
+            local.offering_effect_pct = self.pct;
+        }
+        if has_ci(&owner.skill_types, "HasReservation") {
+            local.reservation = Some(reservation::tags(&owner.skill_types));
+        }
+        if ctx.forge.is_some_and(|grant| grant.skill == eff)
+            && stats.remove(Cadigan::MARKER).is_some()
+        {
+            local.waive_base_reservation();
+        }
+        let glory = has_ci(&ss.skill_types, "CanGainGlory");
+        let charges = has_ci(&ss.skill_types, "GeneratesCharges");
+        let remnants = has_ci(&ss.skill_types, "GeneratesRemnants");
+        stats.retain(|id, v| {
+            !(glory && id.contains("glory")
+                || charges && id.starts_with("chance_to_gain_1_more_")
+                || remnants && id.starts_with("remnant_"))
+                || !local.bind(&global_slot(*id, *v), ss, ctx.registry, pack, None)
+        });
+        if ss.pack_member.is_some() {
+            let is_active_pack =
+                ctx.out.active_minion.is_some() && ctx.out.selected_skill_id() == Some(eff);
+            if is_active_pack && ctx.companion_share.0 > 0. && local.share == 0. {
+                local.share = ctx.companion_share.0;
+                local.recoup = ctx.companion_share.1;
+            }
+            let key = "active_skill_minion_life_+%_final";
+            if let Some(value) = stats.remove(key) {
+                let slot = global_slot(key, value);
+                if is_active_pack {
+                    ctx.emit_skill(
+                        format!("summon:{eff}"),
+                        ss,
+                        vec![slot],
+                        Some(PKT_MINION | PKT_SKILL_SRC),
+                    );
+                } else if !local.bind(&slot, ss, ctx.registry, pack, None) {
+                    stats.insert(key, value);
+                }
+            }
+        }
+    }
+
     pub fn scale(&self, value: f64) -> f64 {
         if self.pct == 100. {
             value
@@ -34,10 +151,10 @@ impl BuffGrants {
     }
 
     /// Each distinct banner grants whole passive values before they stack.
-    pub fn add_banner(&mut self, resist: f64, regen: f64) {
+    pub fn add_banner(&mut self, banner: &BannerEffects) {
         for (id, base) in [
-            ("base_resist_all_elements_%", resist),
-            ("life_regeneration_rate_per_minute_%", regen),
+            ("base_resist_all_elements_%", banner.resist),
+            ("life_regeneration_rate_per_minute_%", banner.regen),
         ] {
             let amount = (base * self.pct / 100.).floor();
             if amount > 0. {
