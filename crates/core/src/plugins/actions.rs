@@ -268,12 +268,8 @@ pub(crate) enum Action {
 impl Action {
     pub fn bind(id: P, slots: &[StatSlot]) -> Option<Self> {
         fn values<const N: usize>(slots: &[StatSlot]) -> Option<[f64; N]> {
-            Some(
-                <&[StatSlot; N]>::try_from(slots)
-                    .ok()?
-                    .each_ref()
-                    .map(|s| s.value),
-            )
+            let slots: &[StatSlot; N] = slots.try_into().ok()?;
+            Some(slots.each_ref().map(|s| s.value))
         }
         let action = match id {
             P::RaiseShield => Self::RaiseShield(values(slots)?),
@@ -294,42 +290,29 @@ impl Action {
         };
         let positive_count = |n: f64| n >= 1. && n.fract() == 0.;
         // Require the charge locks, dismemberment and wall segment flags.
-        match action {
-            Self::RaiseShield([window, threshold, delay, 1., 1.])
-                if window > 0. && threshold > -100. && delay >= 0. =>
-            {
-                Some(action)
+        let valid = match action {
+            Self::RaiseShield([window, threshold, delay, 1., 1.]) => {
+                window > 0. && threshold > -100. && delay >= 0.
             }
-            Self::Wardbound(values) if values.into_iter().all(positive_count) => Some(action),
-            Self::Bomb([limit, threshold]) if positive_count(limit) && threshold > 0. => {
-                Some(action)
+            Self::Wardbound(values) | Self::StagedProjectile(values) => {
+                values.into_iter().all(positive_count)
             }
-            Self::Ritual(n) | Self::Cores(n) if positive_count(n) => Some(action),
-            Self::Frenzy([min, per, .., 1., 1.]) if min >= 1. && per > 0. => Some(action),
-            Self::StagedProjectile(values) if values.into_iter().all(positive_count) => {
-                Some(action)
+            Self::Bomb([limit, threshold]) => positive_count(limit) && threshold > 0.,
+            Self::Ritual(n) | Self::Cores(n) | Self::Wall([1., _, n, ..]) => positive_count(n),
+            Self::Frenzy([min, per, .., 1., 1.]) => min >= 1. && per > 0.,
+            Self::FlameBreath([gain, rage]) => gain > 0. && (-100. ..=0.).contains(&rage),
+            Self::Power([per, _, 1.]) => per > 0.,
+            Self::Flame([base, per, _, _, taken, 1.]) => base >= 1. && per >= 0. && taken >= 0.,
+            Self::Wave([_, steps, limit]) => steps >= 1. && limit > 0.,
+            Self::Flameblast([stages, radius]) => {
+                positive_count(stages) && crate::calc::is_pos_finite(radius)
             }
-            Self::FlameBreath([gain, rage]) if gain > 0. && (-100. ..=0.).contains(&rage) => {
-                Some(action)
+            Self::EmberFusillade([max, step]) => {
+                positive_count(max) && step >= 0. && step.is_finite()
             }
-            Self::Power([per, _, 1.]) if per > 0. => Some(action),
-            Self::Flame([base, per, _, _, taken, 1.]) if base >= 1. && per >= 0. && taken >= 0. => {
-                Some(action)
-            }
-            Self::Wave([_, steps, limit]) if steps >= 1. && limit > 0. => Some(action),
-            Self::Flameblast([max_stages, radius])
-                if positive_count(max_stages) && radius > 0. && radius.is_finite() =>
-            {
-                Some(action)
-            }
-            Self::EmberFusillade([max_embers, step])
-                if positive_count(max_embers) && step >= 0. && step.is_finite() =>
-            {
-                Some(action)
-            }
-            Self::Wall([1., _, limit, ..]) if positive_count(limit) => Some(action),
-            _ => None,
-        }
+            _ => false,
+        };
+        valid.then_some(action)
     }
 
     pub fn limit_scope(self) -> Option<T> {
@@ -404,56 +387,37 @@ pub(crate) struct SkillUse {
 }
 
 impl SkillUse {
-    pub fn new(
+    fn report_parameters(
         build: &crate::BuildSpec,
         resolved: &ResolvedBuild,
         p: ModView<'_>,
         ctx: T,
-        ward_cost: Option<f64>,
-        survival: &Survival,
-    ) -> Self {
+        mut put: impl FnMut(&str, f64),
+    ) {
+        let has = |ty| crate::resolve::has_ci(&build.active_skill_types, ty);
         let s = p.snap;
-        let types = &build.active_skill_types;
-        let ailment_threshold = build.scenario.enemy_ailment_threshold;
         let params = &resolved.active_skill_stats;
-        let mut out = Self {
-            speed: 1.,
-            damage: 1.,
-            strikes: 0.,
-            stats: BTreeMap::new(),
-        };
-        let mut put = |id: &str, v: f64| {
-            out.stats.insert(id.to_owned(), v);
-        };
+        let blade = has("BuriedBlade");
+        let creates_blades = has("CreatesBuriedBlades");
         let blade_bonus = p.base(K::BuriedBladeLimit, ctx);
         if let Some(limit) = resolved.limit {
-            let base = if crate::resolve::has_ci(types, "BuriedBlade") {
-                limit + blade_bonus
-            } else {
-                limit
-            };
+            let base = if blade { limit + blade_bonus } else { limit };
             put("skill_limit", p.skill_limit(ctx, base));
         }
-        if crate::resolve::has_ci(types, "CreatesBuriedBlades")
-            && !crate::resolve::has_ci(types, "BuriedBlade")
-        {
+        if creates_blades && !blade {
             // TriggeredBladePillarPlayer has a base limit of 12 Buried Blades.
             let limit = 12. + blade_bonus;
             put(
                 "buried_blade_limit",
-                if crate::resolve::has_ci(types, "Limit") {
+                if has("Limit") {
                     p.skill_limit(ctx, limit)
                 } else {
                     limit.max(0.)
                 },
             );
         }
-        let font_radius = p.base(K::BuriedBladeFontRadius, ctx);
-        if font_radius > 0. {
-            put("buried_blade_font_radius_m", font_radius);
-        }
-        let triggers_buried_blades = crate::resolve::has_ci(types, "CreatesBuriedBlades")
-            || crate::resolve::has_ci(types, "BuriedBlade")
+        let triggers_buried_blades = creates_blades
+            || blade
             || (!build.deals_no_damage && ctx.matches(T::SLAM, T::TOTEM | T::TRIGGERED | T::PROXY));
         if triggers_buried_blades
             && let Some(cap) = p
@@ -464,21 +428,23 @@ impl SkillUse {
         {
             put("buried_blade_trigger_limit", cap);
         }
-        let cascades = p.base(K::SpellCascadesPerSide, ctx);
-        if cascades > 0. {
-            put("cascades_per_side", cascades);
-            let side_area = p.inc(K::CascadeSideArea, ctx);
-            if side_area != 0. {
-                put("cascade_side_area_pct", side_area);
+        p.report_cascades(ctx, &mut put);
+        for (name, key) in [
+            ("buried_blade_font_radius_m", K::BuriedBladeFontRadius),
+            ("object_hit_limit", K::ObjectHitLimit),
+            (
+                "sharpened_blades_duration_seconds",
+                K::SharpenedBladesDuration,
+            ),
+            (
+                "sharpened_blades_max_stacks",
+                K::StackLimit(V::SharpenedBladesStacks),
+            ),
+        ] {
+            let value = p.base(key, ctx);
+            if value > 0. {
+                put(name, value);
             }
-        }
-        let sb_dur = p.base(K::SharpenedBladesDuration, ctx);
-        if sb_dur > 0. {
-            put("sharpened_blades_duration_seconds", sb_dur);
-        }
-        let sb_cap = p.base(K::StackLimit(V::SharpenedBladesStacks), ctx);
-        if sb_cap > 0. {
-            put("sharpened_blades_max_stacks", sb_cap);
         }
         if s.is_sand_disk
             && let Some(&(base_r, _)) = params.get("active_skill_base_area_of_effect_radius")
@@ -493,10 +459,6 @@ impl SkillUse {
                 );
             }
         }
-        let hits = p.base(K::ObjectHitLimit, ctx);
-        if hits > 0. {
-            put("object_hit_limit", hits);
-        }
         let infused = build
             .skill_costs
             .as_ref()
@@ -508,25 +470,11 @@ impl SkillUse {
                 put(name, unit.normalize(v));
             }
         }
-        if ctx.matches(T::HAZARD, T::NONE)
-            || ctx.matches(T::TRAP, T::NONE)
-            || ctx.matches(T::GRENADE, T::NONE)
-        {
-            let rearm = p.base(K::RearmChance, ctx).max(0.);
-            if rearm > 0. {
-                let chance = if ctx.matches(T::GRENADE, T::NONE) {
-                    rearm.min(100.)
-                } else {
-                    rearm
-                };
-                put("rearm_chance_pct", chance);
-                put("expected_rearms", chance / 100.);
-            }
-        }
+        p.report_rearms(ctx, false, &mut put);
         if let Some(shade) = resolved.shade {
             shade.report(p, ctx, &mut put);
         }
-        if ctx.matches(T::FISSURE, T::NONE) {
+        if ctx.contains(T::FISSURE) {
             let count = p.base(K::BaseFissures, ctx).max(1.)
                 + p.base(K::ExtraFissures, ctx)
                 + p.base(K::FissureChance, ctx).max(0.) / 100.;
@@ -536,6 +484,29 @@ impl SkillUse {
                 put("extra_branches_per_fissure", branches / 100.);
             }
         }
+    }
+
+    pub fn new(
+        build: &crate::BuildSpec,
+        resolved: &ResolvedBuild,
+        p: ModView<'_>,
+        ctx: T,
+        ward_cost: Option<f64>,
+        survival: &Survival,
+    ) -> Self {
+        let s = p.snap;
+        let ailment_threshold = build.scenario.enemy_ailment_threshold;
+        let params = &resolved.active_skill_stats;
+        let mut out = Self {
+            speed: 1.,
+            damage: 1.,
+            strikes: 0.,
+            stats: BTreeMap::new(),
+        };
+        let mut put = |id: &str, v: f64| {
+            out.stats.insert(id.to_owned(), v);
+        };
+        Self::report_parameters(build, resolved, p, ctx, &mut put);
         let Some(action) = resolved.action else {
             return out;
         };
