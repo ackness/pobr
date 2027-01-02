@@ -218,7 +218,9 @@ impl SkillGroup {
             .enabled(true)
             .filter_map(|s| pack.primary_skill_set(&s.skill_id))
             .collect();
-        let (ok, _) = crate::resolve::gems::expand_grant_closure(pack, actor, &supports);
+        let owner = self.enabled(false).next().map(|g| g.skill_id.as_str());
+        let delivery = crate::resolve::gems::Delivery::for_child(pack, owner, actor);
+        let (ok, _) = crate::resolve::gems::expand_grant_closure(pack, actor, &supports, delivery);
         supports
             .into_iter()
             .zip(ok)

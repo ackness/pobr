@@ -327,6 +327,8 @@ export interface EvalReport {
   spirit_budget?: SpiritBudget;
   /** These numeric cells are compatibility placeholders. */
   unavailable_metrics?: Partial<Record<MetricId, string>>;
+  /** Hosted action context. Check coverage for invalid links. */
+  skill_executor?: "trigger" | "clone" | "companion";
   trigger_status?: "observed" | "scheduled" | "energy" | "missing" | "inhibited" | "insufficient_capacity" | "invalid_group";
   scenario_sources?: Record<string, ScenarioSource>;
   condition_sources?: Record<string, ScenarioSource>;

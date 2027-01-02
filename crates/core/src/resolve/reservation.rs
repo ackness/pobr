@@ -91,7 +91,7 @@ impl ResolveCtx<'_> {
         let mut mult = 1.;
         let mut seen = BTreeSet::new();
         let mut supports = Vec::new();
-        let mut children: Vec<(&crate::SkillStatSetRecord, &[String])> = Vec::new();
+        let mut children = Vec::new();
         for link in links {
             if !seen.insert(link.as_str()) {
                 return None;
@@ -116,40 +116,31 @@ impl ResolveCtx<'_> {
                     added_spirit +=
                         set.constant("enduring_legacy_base_spirit_reservation_per_socketed_banner");
                 }
-                children.push((s, &[]));
+                children.push((s, gems::Delivery::default()));
                 if let Some((_, buff)) = pack.buff_set(link)
                     && buff.effect_id != s.effect_id
                 {
-                    children.push((buff, &[]));
+                    children.push((buff, gems::Delivery::default()));
                 }
             } else {
-                let trigger_link = gems::meta_trigger_link(pack, set, s)?;
-                children.push((s, &trigger_link.added_skill_types));
+                children.push((s, gems::execution_link(pack, set, s)?.delivery()));
             }
         }
         let (owner_ok, _) = eval_actor_rpn(&set.skill_types, &supports, false);
-        let (mut eligible, _) = gems::expand_grant_closure(pack, set, &supports);
-        let mut accept = |actor: &crate::SkillStatSetRecord| {
-            let (other, _) = gems::expand_grant_closure(pack, actor, &supports);
-            for (ok, hit) in eligible.iter_mut().zip(other) {
-                *ok |= hit;
-            }
-        };
+        let (mut eligible, _) =
+            gems::expand_grant_closure(pack, set, &supports, gems::Delivery::default());
         if let Some((_, buff)) = pack.buff_set(id) {
             if buff.effect_id != set.effect_id {
-                accept(buff);
+                children.push((buff, gems::Delivery::default()));
             }
             if let Some(child) = projected_grant(pack, buff) {
-                accept(child);
+                children.push((child, gems::Delivery::default()));
             }
         }
-        for (child, extra_types) in children {
-            if extra_types.is_empty() {
-                accept(child);
-            } else {
-                let mut triggered = child.clone();
-                triggered.skill_types.extend_from_slice(extra_types);
-                accept(&triggered);
+        for (actor, delivery) in children {
+            let (other, _) = gems::expand_grant_closure(pack, actor, &supports, delivery);
+            for (ok, hit) in eligible.iter_mut().zip(other) {
+                *ok |= hit;
             }
         }
         if eligible.iter().any(|&ok| !ok) {

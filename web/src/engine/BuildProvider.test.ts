@@ -648,10 +648,13 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
   const enabled = applySkillGroupToBuild(next, cast, index);
   expect(enabled.trigger_group).toEqual({ owner: ["Cast", 19], quality: 10, others: [["First", 12]] });
   expect(applySkillGroupToBuild(enabled, hand, index).trigger_group).toBeUndefined();
-  for (const owner of ["AncestralCryPlayer", "MetaFeralInvocationPlayer"]) {
-    const group = { ...host, mainActiveSkill: 2, gems: [gem(owner, 20), gem("CometPlayer", 20)] };
-    expect(applySkillGroupToBuild(enabled, group, index).trigger_group).toBeUndefined();
-  }
+  const child = (owner: string) => applySkillGroupToBuild(enabled, {
+    ...host, mainActiveSkill: 2, gems: [gem(owner, 20), gem("CometPlayer", 20)],
+  }, index);
+  expect(child("AncestralCryPlayer").trigger_group).toBeUndefined();
+  const candidate = child("MetaFeralInvocationPlayer");
+  expect(candidate.trigger_group?.owner).toEqual(["MetaFeralInvocationPlayer", 20]);
+  expect(candidate.linked_group_actives).toEqual(["MetaFeralInvocationPlayer", "CometPlayer"]);
   const wolf = { ...host, gems: [gem("Pounce", 18, 20)] };
   const buff = (group: ParsedSkillGroup, set = 1) => syncSkillGroups({}, [group], [wolf, group], index, set);
   expect(buff(wolf).active_buff_qualities).toEqual([["Pounce", 20]]);
@@ -2133,6 +2136,21 @@ test("Calcs distinguishes Barrage recharge, attack damage and each skill's cost"
   expect(details[1].textContent).toContain(en["local.life_cost"]);
   expect(details[1].textContent).toContain("0.199");
   expect(section.textContent).toContain(en["calcs.barrageHint"]);
+});
+
+test("Calcs identifies the executor without prompting for a trigger rate", async () => {
+  await using app = createWorkbench({
+    eval: async () => ({
+      ...evaluation(0), complete: false,
+      skill_executor: "clone",
+      unavailable_metrics: { combined_dps: "unmodeled_proxy_damage" },
+    }),
+  });
+  const tabs = await app.render(h(CalcsPanel));
+  await edit(tabs.a.setMainSkill, "First");
+  await edit(tabs.a.runEval);
+  expect([...app.queryAll("p")].some((p) => p.textContent?.includes(en["calcs.cloneAction"]))).toBe(true);
+  expect(app.query('a[href="#/config?field=trigger_rate"]')).toBeNull();
 });
 
 test("unrelated unavailable metrics keep their own badge during a missing trigger", async () => {

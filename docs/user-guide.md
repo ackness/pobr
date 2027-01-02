@@ -130,6 +130,8 @@ In **Config → Quest Rewards**, toggle campaign rewards and Expedition logbook 
 
 For hits that can invert elemental resistance, each outcome applies penetration and its floor independently. Calcs shows their weighted average. Rakiata’s Flow requires an empowered attack.
 
+When a clone or companion uses a socketed skill, **Calcs → Metrics** identifies the executor. The group still reserves Spirit once. The executor's own hit damage and action rate are unavailable, so Full DPS cannot add that action to the total. A separate copy of the skill used by the player keeps its own damage and links.
+
 With Barrage active, **Calcs → Metrics** compares a direct attack with and without Barrage. An attack can still be empowered by another source. The first hit includes the chance to miss. Damage per use includes repeats, with armour applied separately to each hit. A fixed on-hit grant counts each hit in full.
 
 The attack and Barrage have separate costs. Barrage's cooldown includes the empowered attack time, capped before cooldown recovery. Stored uses allow a burst. The recovery rate shows how often a single use recharges after server tick rounding. Combined DPS describes the selected state. Sustaining that output would depend on time spent casting Barrage, available resources and skill order.

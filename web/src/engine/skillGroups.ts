@@ -680,11 +680,6 @@ type SelectedGem = ParsedGemMeta & {
   sourceGem?: ParsedGemMeta;
 };
 
-// The UI catalog omits hidden supports. These Meta links do not add Triggered in the locked pack.
-const NON_TRIGGER_LINKS = new Set([
-  "SupportMetaDeadeyeMarksPlayer", "SupportFeralInvocationPlayer", "SupportWeaverTrapPlayer",
-]);
-
 export function enabledActiveGem(
   group: ParsedSkillGroup,
   catalog: CatalogIndex | null,
@@ -695,11 +690,10 @@ export function enabledActiveGem(
   if (index < active.length) {
     const owner = active[0];
     const host = catalog?.skillById.get(owner.skillId);
-    const links = host?.additional_granted_effects;
-    if (
-      !host?.types?.includes("Meta") || !host.types.includes("TriggersOtherSkill") ||
-      links?.length !== 1 || !links[0].startsWith("Support") || NON_TRIGGER_LINKS.has(links[0])
-    ) return active[index];
+    // Forward a candidate with its socket context. Core verifies the hidden
+    // support's delivery types before constructing a trigger schedule.
+    if (!host?.types?.includes("Meta") || !host.types.includes("TriggersOtherSkill") ||
+        !host.additional_granted_effects?.length) return active[index];
     const pair = (g: ParsedGemMeta): [string, number] => [g.skillId, g.level];
     return { ...active[index], sourceGem: active[index], trigger: {
       owner: pair(owner), quality: owner.quality, others: active.filter((_, i) => i && i !== index).map(pair),

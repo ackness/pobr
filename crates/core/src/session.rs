@@ -173,6 +173,9 @@ pub struct EvalReport {
     pub unavailable_metrics: BTreeMap<MetricId, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trigger_status: Option<crate::TriggerStatus>,
+    /// Execution context of a hosted action. Check coverage for rejected links.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill_executor: Option<crate::SkillExecutor>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub scenario_sources: BTreeMap<ScenarioVar, ScenarioSource>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -370,7 +373,7 @@ impl Session {
         let group_context = pack.as_deref().and_then(|pack| {
             // Resolve multi-active grant hosts and normalize buff groups first, then hydrate
             // pack-minion fallback links before capturing multi-active group context.
-            crate::resolve::gems::normalize_grant_host(&mut build, pack);
+            crate::resolve::gems::normalize_socket_host(&mut build, pack);
             build.normalize_buff_group_links(pack);
             hydrate_projected_pack_minion_links(&mut build, pack);
             let ctx = GroupLinkContext::capture(&build, pack);
@@ -690,6 +693,7 @@ impl Session {
             complete: unavailable_metrics.is_empty() && out.resolved.coverage_gate.is_complete(),
             metrics: map,
             trigger_status,
+            skill_executor: build.skill_executor,
             unavailable_metrics,
             scenario_sources,
             condition_sources,
@@ -1040,7 +1044,7 @@ fn apply_patch_with_pack(
     } = patch
     {
         if let Some(pack) = pack {
-            crate::resolve::gems::normalize_grant_host(build, pack);
+            crate::resolve::gems::normalize_socket_host(build, pack);
         }
         if *edit_active_group
             && let Some(parent) = build.skill_parent.as_deref()
@@ -1178,6 +1182,7 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch, tracks_socket
                 .clone_from(linked_group_active_gems);
             build.linked_group_supports.clear();
             build.meta_totem_host = None;
+            build.skill_executor = None;
             build.active_minion.clone_from(active_minion);
             build.has_squire = *has_squire;
         }
@@ -1377,6 +1382,12 @@ fn unavailable_reason(
     use crate::TriggerStatus;
     use MetricId::*;
     match metric {
+        CombinedDps | HitDps | CombinedAps | MainHandAps | OffHandAps | MainHandAvgHit
+        | OffHandAvgHit | IgniteDps | BleedDps | PoisonDps
+            if build.proxy_skill() =>
+        {
+            Some("unmodeled_proxy_damage")
+        }
         CombinedDps | HitDps | CombinedAps | MainHandAps | OffHandAps | TotalTriggerRate
         | IgniteDps | BleedDps | PoisonDps => match out.rates.trigger_status {
             Some(TriggerStatus::Missing) => Some("missing_scenario_input:trigger_rate"),

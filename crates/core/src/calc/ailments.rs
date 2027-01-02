@@ -1263,7 +1263,11 @@ pub(super) fn compute_ailments_dot(
     let freeze_duration = acx.duration(TagMask::FREEZE, snap.constants.freeze_duration);
     settle_wither(&acx, report);
     let ignite = settle_ignite(&acx, ign_ctx, report);
-    let skill_dot_dps = settle_skill_dots_and_decay(&acx, report);
+    let skill_dot_dps = if build.proxy_skill() {
+        0.
+    } else {
+        settle_skill_dots_and_decay(&acx, report)
+    };
 
     AilmentsDot {
         self_immunities: acx.p.ailment_immunities(),

@@ -45,7 +45,7 @@ impl SkillCosts {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Cooldown {
     pub uses: f64,
     pub recovery: f64,

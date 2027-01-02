@@ -5712,6 +5712,344 @@ fn trinity_uses_whole_affinity_steps_and_a_separate_quality_threshold() {
 }
 
 #[test]
+fn socket_rules_do_not_depend_on_effect_names_or_grant_order() {
+    let mut pack = (*imports().pack).clone();
+    let host = "UnrelatedContainer";
+    let rule = "EmbeddedRule";
+    let action = "MetaNamedOrdinaryAttack";
+    let spawn = "IndependentActor";
+    let rename = |id: &mut String| {
+        let new = match id.as_str() {
+            "MetaMirageArcherPlayer" => host,
+            "SupportMirageArcherPlayer" => rule,
+            "MirageArcherSpawnPlayer" => spawn,
+            "IceShotPlayer" => action,
+            _ => return,
+        };
+        *id = new.into();
+    };
+    for set in &mut pack.skill_sets {
+        rename(&mut set.effect_id);
+        for id in &mut set.additional_granted_effects {
+            rename(id);
+        }
+        if set.effect_id == host {
+            set.additional_granted_effects.reverse();
+        }
+    }
+    for level in &mut pack.skill_levels {
+        rename(&mut level.effect_id);
+    }
+    pack.skill_sets
+        .sort_by(|a, b| a.effect_id.cmp(&b.effect_id));
+    pack.skill_levels
+        .sort_by(|a, b| a.effect_id.cmp(&b.effect_id));
+    let gems =
+        gem_xml(host, 20) + &gem_xml(action, 20) + &gem_xml("SupportCooldownRecoveryPlayerTwo", 1);
+    let load = |pack: &GamePack, main| {
+        let xml = build_xml(90, "Ranger", &[EMPTY_TREE, &skill_set_xml(main, &[&gems])]);
+        import_build_code(&encode_pob_xml(&xml), Some(pack), Some(imports().decoder))
+            .unwrap()
+            .build
+    };
+    let mut pack = Arc::new(pack);
+    let b = load(&pack, 1);
+    assert_eq!(b.skill_level, Some(level_20(action)));
+    let report = eval_pack(&pack, b, &[Spirit]);
+    assert_eq!(report.skill_executor, Some(pobr_core::SkillExecutor::Clone));
+    assert_eq!(report.spirit_budget.unwrap().reserved, Some(60.));
+    let owner = Arc::make_mut(&mut pack)
+        .skill_sets
+        .iter_mut()
+        .find(|s| s.effect_id == host)
+        .unwrap();
+    owner
+        .additional_granted_effects
+        .push("SupportRapidAttacksPlayerTwo".into());
+    let report = eval_pack(&pack, load(&pack, 2), &[Spirit]);
+    assert_eq!(report.spirit_budget.unwrap().reserved, None);
+}
+
+fn socket_group_input(main: u8, ids: &[&str]) -> BuildSpec {
+    let data = imports();
+    let group: String = ids
+        .iter()
+        .map(|id| {
+            gem_xml(
+                id,
+                if data.pack.primary_skill_set(id).unwrap().is_support {
+                    1
+                } else {
+                    20
+                },
+            )
+        })
+        .collect();
+    data.build(&build_xml(
+        90,
+        "Ranger",
+        &[EMPTY_TREE, &skill_set_xml(main, &[&group])],
+    ))
+}
+
+#[test]
+fn execution_types_follow_ammo_and_support_grants() {
+    let data = imports();
+    let archer = "MetaMirageArcherPlayer";
+    let ice = "IceShotPlayer";
+    let volt = "SupportVoltPlayer";
+    let ammo = "ExplosiveShotAmmoPlayer";
+    let shot = data.eval(socket_group_input(2, &[archer, ammo, volt]), &[Spirit]);
+    assert_rejected_stat(&shot, "inapplicable_support", volt);
+    assert_eq!(shot.spirit_budget.unwrap().reserved, None);
+
+    let grant = "SupportBoneShrapnelPlayer";
+    let b = socket_group_input(3, &[archer, ice, grant]);
+    assert_eq!(b.skill_parent.as_deref(), Some(ice));
+    assert_eq!(b.linked_group_actives, [archer, ice]);
+    let mut web = b.clone();
+    web.skill_parent = Some(archer.into());
+    web.linked_group_active_gems = vec![(archer.into(), 20, false), (ice.into(), 20, false)];
+    for input in [b, web] {
+        let r = data.eval(input, &[CombinedDps, MainHandAvgHit]);
+        assert_eq!(r.skill_executor, Some(pobr_core::SkillExecutor::Clone));
+        assert_eq!(
+            r.unavailable_metrics[&CombinedDps],
+            "unmodeled_proxy_damage"
+        );
+        assert!(
+            !r.coverage_gate
+                .unsupported
+                .iter()
+                .any(|e| e.reason == "invalid_skill_grant")
+        );
+    }
+    let mut rejected = socket_group_input(3, &[archer, ice, "SupportDismemberPlayer"]);
+    rejected.skill_parent = Some(ice.into());
+    assert_reason(&data.eval(rejected, &[CombinedDps]), "invalid_skill_grant");
+}
+
+#[test]
+fn hosted_curse_keeps_its_support_exclusions_when_another_group_is_selected() {
+    let data = imports();
+    let surge = "SupportArcaneSurgePlayer";
+    let group = gem_xml("DemonMagusPlayer", 20)
+        + &gem_xml("ElementalWeaknessPlayer", 20)
+        + &gem_xml(surge, 1);
+    let spark = gem_xml("SparkPlayer", 20);
+    let xml = build_xml(
+        90,
+        "Witch",
+        &[EMPTY_TREE, &skill_set_xml(1, &[&spark, &group])],
+    );
+    let b = data.build(&xml);
+    let mut plain = b.clone();
+    plain.active_buff_supports.clear();
+    let bg = data.eval(b, &[CombinedDps]);
+    assert_reason(&bg, "inapplicable_support");
+    approx(
+        bg.metrics[&CombinedDps],
+        data.eval(plain, &[CombinedDps]).metrics[&CombinedDps],
+    );
+    let selected = socket_group_input(2, &["DemonMagusPlayer", "ElementalWeaknessPlayer", surge]);
+    assert_reason(&data.eval(selected, &[CombinedDps]), "inapplicable_support");
+}
+
+#[test]
+fn socket_rules_do_not_require_a_cast_time_trigger_or_override_a_usable_host() {
+    let data = imports();
+    let marks = "MetaDeadeyeMarksPlayer";
+    for candidate in [false, true] {
+        let mut b = socket_group_input(1, &[marks, "CometPlayer"]);
+        if candidate {
+            b.trigger_group = Some(pobr_core::TriggerGroup {
+                owner: level_20(marks),
+                quality: 0,
+                others: vec![],
+            });
+        }
+        let r = data.eval(b, &[CombinedDps, MainHandAvgHit]);
+        assert_reason(&r, "invalid_trigger_group");
+        approx(r.metrics[&CombinedDps], 0.);
+        approx(r.metrics[&MainHandAvgHit], 0.);
+    }
+    for host in ["MetaArcaneArcheryPlayer", "MetaRangedAttackOnShockPlayer"] {
+        let mut b = socket_group_input(2, &[host, "IceShotPlayer"]);
+        b.weapons = vec![main_hand(100., 1., 0.)];
+        let r = data.eval(b, &[CombinedDps, MainHandAvgHit]);
+        assert_eq!(r.skill_executor, Some(pobr_core::SkillExecutor::Trigger));
+        assert_eq!(r.trigger_status, Some(pobr_core::TriggerStatus::Missing));
+        assert!(r.metrics[&MainHandAvgHit] > 0.);
+        assert!(r.unavailable_metrics.contains_key(&CombinedDps));
+    }
+    let roar = "FerociousRoarMetaPlayer";
+    let gems = gem_xml(roar, 20) + &gem_xml("InfernalCryPlayer", 20);
+    let xml = build_xml(90, "Witch", &[EMPTY_TREE, &skill_set_xml(1, &[&gems])]);
+    let (b, copy) = data.round_trip(&encode_pob_xml(&xml));
+    assert_eq!(b.skill_level, Some(level_20(roar)));
+    assert_eq!(copy.build.skill_level, b.skill_level);
+}
+
+#[test]
+fn proxy_groups_reserve_once_and_keep_supports_on_their_actors() {
+    let data = imports();
+    let load = socket_group_input;
+    let archer = "MetaMirageArcherPlayer";
+    let ice = "IceShotPlayer";
+    let recovery = "SupportCooldownRecoveryPlayerTwo";
+    let attacks = "SupportRapidAttacksPlayerTwo";
+    let ids = [archer, ice, recovery, attacks];
+    // Switching to a standalone copy must not retain the hosted selection.
+    let hosted = gem_xml(archer, 20) + &gem_xml(ice, 20);
+    let groups = skill_set_xml(2, &[&hosted]).replace(
+        "</SkillSet>",
+        &format!("<Skill>{}</Skill></SkillSet>", gem_xml(ice, 20)),
+    );
+    let xml = build_xml(90, "Ranger", &[EMPTY_TREE, &groups]);
+    let (mut dual, copy) = data.round_trip(&encode_pob_xml(&xml));
+    assert_eq!(
+        data.eval(copy.build, &[CombinedDps]).skill_executor,
+        Some(pobr_core::SkillExecutor::Clone)
+    );
+    dual.weapons = vec![main_hand(100., 1., 0.)];
+    let direct = BuildPatch::SetSkillGroup {
+        skill_level: level_20(ice),
+        skill_parent: None,
+        trigger_group: None,
+        skill_quality: 0,
+        skill_corrupted: false,
+        skill_detached_from_meta: false,
+        skill_set_index: 0,
+        linked_supports: vec![],
+        linked_support_levels: vec![],
+        linked_group_actives: vec![],
+        linked_group_active_gems: vec![],
+        edit_active_group: false,
+        active_minion: None,
+        has_squire: false,
+    };
+    let mut session = data.session(dual);
+    let batch = session
+        .eval_batch(&[vec![], vec![direct.clone()], vec![]], &[MainHandAvgHit])
+        .unwrap();
+    assert_eq!(batch.unavailable_indices, [0, 2]);
+    assert!(batch.values[1] > 0.);
+    session.apply_patch(&direct);
+    let player = session.eval(&[MainHandAvgHit]);
+    assert_eq!(player.skill_executor, None);
+    assert_eq!(player.spirit_budget.unwrap().reserved, Some(60.));
+    for main in [1, 2] {
+        let b = load(main, &ids);
+        assert!(b.trigger_group.is_none());
+        let session = data.session(b);
+        let budget = session.eval(&[Spirit]).spirit_budget.unwrap();
+        assert_eq!(budget.reserved, Some(60.));
+        assert_eq!(budget.groups.len(), 1);
+        assert_eq!(budget.groups[0].skill_id, archer);
+        // The XML importer selects the embedded attack when the Meta gem is selected.
+        assert_eq!(session.build().skill_level, Some(level_20(ice)));
+        assert_eq!(session.build().linked_supports, [attacks]);
+        let report = session.eval_with_sources(&[CombinedDps, MainHandAvgHit]);
+        assert_eq!(report.skill_executor, Some(pobr_core::SkillExecutor::Clone));
+        assert_eq!(
+            report.unavailable_metrics[&CombinedDps],
+            "unmodeled_proxy_damage"
+        );
+        assert!(report.hit_breakdown.is_empty());
+        assert!(report.trigger_status.is_none());
+        assert!(!report.skill_use.contains_key("mana_cost"));
+        let edited = session.eval_patched(
+            &[BuildPatch::RemoveLinkedSupport { id: attacks.into() }],
+            &[Spirit],
+        );
+        assert_eq!(edited.spirit_budget.unwrap().reserved, Some(60.));
+    }
+    let reserve = |ids: &[&str]| {
+        data.eval(load(1, ids), &[Spirit])
+            .spirit_budget
+            .unwrap()
+            .reserved
+    };
+    assert_eq!(
+        reserve(&["MetaMirageDeadeyePlayer", ice, recovery, attacks]),
+        Some(0.)
+    );
+    assert_eq!(
+        reserve(&[
+            archer,
+            "ExplosiveShotAmmoPlayer",
+            recovery,
+            "ProlongedDurationSupportPlayerTwo"
+        ]),
+        Some(60.)
+    );
+    assert_eq!(
+        reserve(&[
+            "SquireCompanionPlayer",
+            "WhirlingAssaultPlayer",
+            "AncestralCryPlayer",
+            attacks
+        ]),
+        Some(0.)
+    );
+    assert_eq!(
+        reserve(&[
+            "DemonMagusPlayer",
+            "FrostBombPlayer",
+            "ElementalWeaknessPlayer",
+            "SupportPotentExposurePlayer"
+        ]),
+        Some(0.)
+    );
+    assert_eq!(
+        reserve(&[
+            "SpiritVesselPlayer",
+            "WolfLunarBlessingPlayer",
+            "WalkingCalamityPlayer"
+        ]),
+        Some(0.)
+    );
+    let invalid = data.eval(load(2, &[archer, "SparkPlayer"]), &[MainHandAvgHit, Spirit]);
+    assert_reason(&invalid, "invalid_proxy_skill");
+    assert_eq!(invalid.spirit_budget.unwrap().reserved, None);
+    assert!(invalid.unavailable_metrics.contains_key(&MainHandAvgHit));
+    let wall = data.eval(
+        load(2, &["DemonMagusPlayer", "FlameWallPlayer"]),
+        &[CombinedDps, CombinedAps],
+    );
+    assert!(!wall.skill_use.contains_key("fire_dot_dps"));
+    assert_eq!(wall.metrics[&CombinedAps], 0.);
+    assert_eq!(
+        wall.unavailable_metrics[&CombinedAps],
+        "unmodeled_proxy_damage"
+    );
+
+    // A native socket rule can validate a child without scheduling energy.
+    let marks = "MetaDeadeyeMarksPlayer";
+    let mut mark = load(2, &[marks, "SnipersMarkPlayer"]);
+    mark.trigger_group = Some(pobr_core::TriggerGroup {
+        owner: level_20(marks),
+        quality: 0,
+        others: vec![],
+    });
+    let mark = data.session(mark);
+    assert!(mark.build().trigger_group.is_none());
+    let report = mark.eval(&[Spirit]);
+    assert!(report.spirit_budget.unwrap().reserved.is_some());
+    assert!(report.trigger_status.is_none());
+    assert_eq!(
+        reserve(&[
+            "SquireCompanionPlayer",
+            "EngagePlayer",
+            "SnipersMarkPlayer",
+            "SupportOpeningMovePlayer"
+        ]),
+        None
+    );
+    assert_eq!(reserve(&[archer, ice, "SupportMeatShieldPlayerTwo"]), None);
+}
+
+#[test]
 fn trigger_hosts_keep_the_child_hit_separate_from_cast_speed() {
     let data = imports();
     let comet = gem_xml("CometPlayer", 20);
@@ -5736,6 +6074,7 @@ fn trigger_hosts_keep_the_child_hit_separate_from_cast_speed() {
         &gem_xml("SupportBoundlessEnergyPlayerTwo", 1),
     );
     let r = run(b.clone());
+    assert_eq!(r.skill_executor, Some(pobr_core::SkillExecutor::Trigger));
     approx(r.metrics[&MainHandAvgHit], 984.);
     approx(r.metrics[&HitDps], 0.);
     for key in ["chill_magnitude_hit", "freeze_buildup_hit"] {
@@ -11928,7 +12267,16 @@ fn wave3a1_multi_active_semantic_routing_and_support_granted_children() {
     );
     b_magus_fb.scenario.enemy_level = Some(70);
     set_var(&mut b_magus_fb, ScenarioVar::FrostBombPulses, 0.);
-    let r_magus_fb = checked(imp.eval(b_magus_fb, &[CombinedDps]));
+    let r_magus_fb = imp.eval(b_magus_fb, &[CombinedDps]);
+    assert!(r_magus_fb.coverage_gate.is_complete());
+    assert_eq!(
+        r_magus_fb.skill_executor,
+        Some(pobr_core::SkillExecutor::Companion)
+    );
+    assert_eq!(
+        r_magus_fb.unavailable_metrics[&CombinedDps],
+        "unmodeled_proxy_damage"
+    );
     approx(r_magus_fb.skill_use["pulse_exposure_pct"], 30.);
 
     // 3. Ineligible fail-closed controls:

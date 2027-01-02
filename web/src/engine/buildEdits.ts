@@ -217,6 +217,9 @@ export function useBuildEdits(
             delete next.skill_corrupted;
             delete next.skill_parent;
             delete next.linked_group_active_gems;
+            delete next.linked_group_actives;
+            delete next.linked_group_supports;
+            delete next.meta_totem_host;
             delete next.trigger_group;
             delete next.skill_detached_from_meta;
           }

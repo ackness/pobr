@@ -144,6 +144,7 @@ fn eval_closure_queue<'a>(
     mut queue: Vec<&'a Skill>,
     mut visited: BTreeSet<&'a str>,
     mut expanded_sups: Vec<bool>,
+    delivery: Delivery<'_>,
     mut on_eval: impl FnMut(&Skill, &[String], &[bool], &[bool]),
 ) -> (Vec<bool>, Vec<bool>) {
     let n = supports.len();
@@ -159,17 +160,18 @@ fn eval_closure_queue<'a>(
             &mut visited,
             &mut queue,
         );
-        let (pm, pc) = if actor.skill_types.is_empty() {
+        let types = delivery.types(actor);
+        let (pm, pc) = if types.is_empty() {
             (vec![false; n], vec![false; n])
         } else {
-            let res = eval_actor_rpn(&actor.skill_types, supports, false);
-            on_eval(actor, &actor.skill_types, &res.0, &res.1);
+            let res = eval_actor_rpn(&types, supports, false);
+            on_eval(actor, &types, &res.0, &res.1);
             res
         };
         let (mm, mc) = if actor.minion_skill_types.is_empty() {
             (vec![false; n], vec![false; n])
         } else {
-            let types = minion_rpn_types(&actor.skill_types, &actor.minion_skill_types);
+            let types = minion_rpn_types(&types, &actor.minion_skill_types);
             let res = eval_actor_rpn(&types, supports, true);
             on_eval(actor, &types, &res.0, &res.1);
             res
@@ -200,6 +202,7 @@ pub(crate) fn expand_grant_closure_with<'a>(
     pack: &'a GamePack,
     owner: &'a Skill,
     supports: &[&'a Skill],
+    delivery: Delivery<'_>,
     on_eval: impl FnMut(&Skill, &[String], &[bool], &[bool]),
 ) -> (Vec<bool>, Vec<bool>) {
     let n = supports.len();
@@ -211,7 +214,15 @@ pub(crate) fn expand_grant_closure_with<'a>(
     if visited.insert(owner.effect_id.as_str()) {
         queue.push(owner);
     }
-    eval_closure_queue(pack, supports, queue, visited, vec![false; n], on_eval)
+    eval_closure_queue(
+        pack,
+        supports,
+        queue,
+        visited,
+        vec![false; n],
+        delivery,
+        on_eval,
+    )
 }
 
 /// Fixed-point support eligibility closure for `owner` against `supports`.
@@ -219,8 +230,9 @@ pub(crate) fn expand_grant_closure<'a>(
     pack: &'a GamePack,
     owner: &'a Skill,
     supports: &[&'a Skill],
+    delivery: Delivery<'_>,
 ) -> (Vec<bool>, Vec<bool>) {
-    expand_grant_closure_with(pack, owner, supports, |_, _, _, _| {})
+    expand_grant_closure_with(pack, owner, supports, delivery, |_, _, _, _| {})
 }
 
 /// Index of the owning active gem in `active_ids` for support-granted effect `grant_id`,
@@ -247,7 +259,8 @@ pub(crate) fn resolve_grant_host_index(
             pack.primary_skill_set(skill_id)
                 .filter(|s| !s.is_support)
                 .is_some_and(|owner| {
-                    let (claimed, _) = expand_grant_closure(pack, owner, supports);
+                    let delivery = Delivery::for_child(pack, active_ids.first().copied(), owner);
+                    let (claimed, _) = expand_grant_closure(pack, owner, supports, delivery);
                     supports
                         .iter()
                         .enumerate()
@@ -268,9 +281,24 @@ pub(crate) fn resolve_grant_host<'a>(
     resolve_grant_host_index(pack, &ids, supports, grant_id).map(|i| &actives[i])
 }
 
-/// Re-resolve `skill_parent`, granted `skill_level`, `skill_corrupted`, and
-/// `skill_detached_from_meta` from `linked_group_active_gems` and clear the transient hint.
-pub(crate) fn normalize_grant_host(build: &mut BuildSpec, pack: &GamePack) {
+/// The editor can see the host tags, but not the hidden granted support.
+/// Replace a provisional cast-time trigger with the ordered group when its
+/// grant lacks Triggered. The selected link is still validated at resolution.
+pub(crate) fn normalize_socket_host(build: &mut BuildSpec, pack: &GamePack) {
+    if let Some(group) = &build.trigger_group
+        && build.linked_group_actives.first() == Some(&group.owner.0)
+        && build
+            .skill_level
+            .as_ref()
+            .is_some_and(|(id, _)| build.linked_group_actives.iter().skip(1).any(|s| s == id))
+        && let Some(owner) = pack.primary_skill_set(&group.owner.0)
+        && has_ci(&owner.skill_types, "TriggersOtherSkill")
+        && let Some(rule) = meta_support(pack, owner)
+        && !has_ci(&rule.added_skill_types, "Triggered")
+    {
+        build.trigger_group = None;
+    }
+    // A support grant can be claimed by a different active gem than the first.
     let active_gems = std::mem::take(&mut build.linked_group_active_gems);
     if build.skill_parent.is_none() || active_gems.len() <= 1 {
         return;
@@ -330,6 +358,7 @@ pub(super) fn route_grant(
     if !granted && b.skill_parent.is_none() {
         return Vec::new();
     }
+    let delivery = Delivery::selected(pack, b);
     let grant = || {
         let host = b.skill_parent.as_ref()?;
         let (id, level) = b.skill_level.as_ref()?;
@@ -350,6 +379,7 @@ pub(super) fn route_grant(
             queue,
             visited,
             vec![false; links.len()],
+            delivery,
             |_, _, _, _| {},
         );
         let i = links
@@ -388,7 +418,7 @@ pub(super) fn route_grant(
         if !(mm[0] && !mc[0]) {
             return false;
         }
-        let (om, _) = expand_grant_closure(pack, owner, &[sup_set]);
+        let (om, _) = expand_grant_closure(pack, owner, &[sup_set], delivery);
         !om[0]
     };
     b.active_buff_supports
@@ -396,7 +426,7 @@ pub(super) fn route_grant(
     // A second support-granted hit can also claim a main-hit link. Its eligibility
     // alone does not make that link a modifier of the non-hitting parent.
     if owner.additional_granted_effects.is_empty() && owner.minion_skill_types.is_empty() {
-        let direct = super::grant_rpn_links(owner, links);
+        let direct = super::grant_rpn_links(owner, links, delivery);
         let (selected, conflict) = eval_actor_rpn(&b.active_skill_types, links, false);
         for (i, claim) in applies.iter_mut().enumerate() {
             if selected[i]
@@ -469,7 +499,15 @@ pub(super) fn granted_child_claims(
             );
         }
     }
-    eval_closure_queue(pack, all_sets, queue, visited, expanded, |_, _, _, _| {})
+    eval_closure_queue(
+        pack,
+        all_sets,
+        queue,
+        visited,
+        expanded,
+        Delivery::selected(pack, b),
+        |_, _, _, _| {},
+    )
 }
 
 #[derive(Default, Clone, Copy)]
@@ -613,12 +651,20 @@ pub(super) struct Bonuses<'a> {
     reservation_bonus: BTreeMap<&'a str, [Bonus; 2]>,
 }
 
-pub(super) fn meta_support<'a>(pack: &'a GamePack, owner: &Skill) -> Option<&'a Skill> {
-    let [id] = owner.additional_granted_effects.as_slice() else {
+pub(crate) fn meta_support<'a>(pack: &'a GamePack, owner: &Skill) -> Option<&'a Skill> {
+    if !has_ci(&owner.skill_types, "Meta") {
         return None;
-    };
-    let link = pack.primary_skill_set(id)?;
-    (has_ci(&owner.skill_types, "Meta") && link.is_support).then_some(link)
+    }
+    // A mirage grants both the socket rule and the actor that spawns it.
+    // Keep active grants in the support closure, and require one unambiguous rule.
+    let mut rule = None;
+    for id in &owner.additional_granted_effects {
+        let grant = pack.primary_skill_set(id)?;
+        if grant.is_support && rule.replace(grant).is_some() {
+            return None;
+        }
+    }
+    rule
 }
 
 pub(crate) fn meta_link<'a>(
@@ -639,16 +685,138 @@ pub(crate) fn is_meta_trigger_host(pack: &GamePack, id: &str) -> bool {
             .is_some_and(|link| has_ci(&link.added_skill_types, "Triggered"))
 }
 
-pub(super) fn meta_trigger_link<'a>(
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillExecutor {
+    Trigger,
+    Clone,
+    Companion,
+}
+
+pub(crate) struct ExecutionLink<'a> {
+    pub executor: SkillExecutor,
+    pub rule: &'a Skill,
+}
+
+impl<'a> ExecutionLink<'a> {
+    pub(crate) fn accepts(&self, target: &Skill) -> bool {
+        !target.is_support && eval_actor_rpn(&target.skill_types, &[self.rule], false).0[0]
+    }
+
+    pub(crate) fn delivery(&self) -> Delivery<'a> {
+        Delivery(&self.rule.added_skill_types)
+    }
+}
+
+/// Host types follow one socketed action and all effects it grants. They do
+/// not apply to the host's own sibling effects or to other socket groups.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) struct Delivery<'a>(&'a [String]);
+
+impl<'a> Delivery<'a> {
+    pub(crate) fn for_child(pack: &'a GamePack, host: Option<&str>, target: &Skill) -> Self {
+        let Some(host) = host
+            .filter(|id| *id != target.effect_id)
+            .and_then(|id| pack.primary_skill_set(id))
+        else {
+            return Self::default();
+        };
+        execution_link(pack, host, target).map_or_default(|link| link.delivery())
+    }
+
+    pub(crate) fn for_buff(pack: &'a GamePack, build: &BuildSpec, owner: &Skill) -> Option<Self> {
+        let mut sources = build
+            .reservation_groups
+            .iter()
+            .flatten()
+            .filter(|g| g.enabled)
+            .filter(|g| g.enabled(false).any(|gem| gem.skill_id == owner.effect_id))
+            .map(|g| {
+                Self::for_child(
+                    pack,
+                    g.enabled(false).next().map(|g| g.skill_id.as_str()),
+                    owner,
+                )
+            });
+        let first = sources.next().unwrap_or_default();
+        sources.all(|other| other == first).then_some(first)
+    }
+
+    fn selected(pack: &'a GamePack, build: &BuildSpec) -> Self {
+        let id = build
+            .skill_parent
+            .as_ref()
+            .or_else(|| build.skill_level.as_ref().map(|g| &g.0));
+        let Some(target) = id.and_then(|id| pack.primary_skill_set(id)) else {
+            return Self::default();
+        };
+        Self::for_child(
+            pack,
+            build.linked_group_actives.first().map(String::as_str),
+            target,
+        )
+    }
+
+    pub(crate) fn types<'b>(self, skill: &'b Skill) -> std::borrow::Cow<'b, [String]> {
+        let mut types = std::borrow::Cow::Borrowed(skill.skill_types.as_slice());
+        if !self.0.is_empty() && !types.is_empty() {
+            types.to_mut().extend_from_slice(self.0);
+        }
+        types
+    }
+}
+
+pub(crate) fn execution_rule<'a>(pack: &'a GamePack, owner: &Skill) -> Option<ExecutionLink<'a>> {
+    if owner.is_support || has_ci(&owner.skill_types, "IsBlasphemy") {
+        return None;
+    }
+    let rule = meta_support(pack, owner)?;
+    let has = |ty| has_ci(&owner.skill_types, ty);
+    let adds = |ty| has_ci(&rule.added_skill_types, ty);
+    let executor = if adds("Triggered") {
+        SkillExecutor::Trigger
+    } else if has("Persistent") && has("CreatesCompanion") {
+        SkillExecutor::Companion
+    } else if adds("UsedByClone") && adds("UsedByProxy") {
+        SkillExecutor::Clone
+    } else if has("TriggersOtherSkill") {
+        // A host may trigger another skill without adding Triggered to the
+        // socketed gem. That relationship alone cannot schedule the child.
+        SkillExecutor::Trigger
+    } else {
+        return None;
+    };
+    Some(ExecutionLink { executor, rule })
+}
+
+// Evaluate eligibility on the native child before adding delivery types.
+pub(crate) fn execution_link<'a>(
     pack: &'a GamePack,
     owner: &Skill,
     target: &Skill,
-) -> Option<&'a Skill> {
-    let link = meta_link(pack, owner, target)?;
-    ((has_ci(&owner.skill_types, "TriggersOtherSkill")
-        || has_ci(&link.added_skill_types, "Triggered"))
-        && !has_ci(&owner.skill_types, "IsBlasphemy"))
-    .then_some(link)
+) -> Option<ExecutionLink<'a>> {
+    let link = execution_rule(pack, owner)?;
+    link.accepts(target).then_some(link)
+}
+
+pub(crate) fn embedded_rule<'a>(
+    pack: &'a GamePack,
+    host: &str,
+    target: &Skill,
+) -> Option<ExecutionLink<'a>> {
+    if host == target.effect_id {
+        return None;
+    }
+    let link = execution_rule(pack, pack.primary_skill_set(host)?)?;
+    // A group can also project an independent buff. A rejected buff keeps
+    // its own projection and is never a player attack by default.
+    if link.executor != SkillExecutor::Trigger
+        && super::projects_buff(target)
+        && !link.accepts(target)
+    {
+        return None;
+    }
+    Some(link)
 }
 
 pub(crate) fn is_meta_aura_link(pack: &GamePack, host: &str, target: &str) -> bool {
@@ -684,7 +852,7 @@ impl crate::TriggerGroup {
     ) -> Option<(&'a Skill, &'a Skill, (f64, f64))> {
         let owner = pack.primary_skill_set(&self.owner.0)?;
         let spell = pack.primary_skill_set(&main.0)?;
-        let link = meta_link(pack, owner, spell)?;
+        let link = execution_link(pack, owner, spell)?.rule;
         let step = link.constant(ENERGY_STEP);
         let invoked = has_ci(&owner.skill_types, "Invocation");
         if !has_ci(&owner.skill_types, "TriggersOtherSkill")

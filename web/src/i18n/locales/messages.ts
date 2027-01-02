@@ -1329,6 +1329,16 @@ export const messages = {
   "calcs.perUse": ["Hit damage per use", "每次攻击总击中伤害", "每次攻擊總擊中傷害"],
   "calcs.useRate": ["Attacks/s", "每秒攻击次数", "每秒攻擊次數"],
   "calcs.rechargeRate": ["Uses recovered/s", "每秒恢复使用次数", "每秒恢復使用次數"],
+  "calcs.cloneAction": [
+    "A clone uses this skill. Its hit damage and action rate are unavailable.",
+    "该技能由分身使用，暂时无法计算分身的击中伤害和动作频率。",
+    "該技能由分身使用，暫時無法計算分身的擊中傷害和動作頻率。",
+  ],
+  "calcs.companionAction": [
+    "A companion uses this skill. Its hit damage and action rate are unavailable.",
+    "该技能由伙伴使用，暂时无法计算伙伴使用此技能的击中伤害和动作频率。",
+    "該技能由夥伴使用，暫時無法計算夥伴使用此技能的擊中傷害和動作頻率。",
+  ],
   "calcs.barrageHint": [
     "Each row assumes the selected conditions for one attack. Recharge only accounts for cooldown. Sustained DPS would also depend on casting time, resources and skill order.",
     "两行分别计算指定条件下的一次攻击。恢复频率仅考虑冷却。持续输出还取决于施放时间、资源补充和技能顺序。",

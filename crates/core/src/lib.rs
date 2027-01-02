@@ -42,6 +42,7 @@ pub use pack::{
     PassiveNodeRecord, SkillLevelRecord, SkillStatSetRecord, StatRecord, WeaponProps,
 };
 pub use planner_file::{export_planner_file, import_planner_file};
+pub use resolve::gems::SkillExecutor;
 pub use resolve::{
     SourceRoute, base_fits_slot, is_class_start_passive, is_decorative_mastery_passive,
 };

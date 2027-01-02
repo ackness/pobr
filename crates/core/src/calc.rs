@@ -394,8 +394,11 @@ pub struct BuildSpec {
     pub skill_set_index: u8,
     pub linked_supports: Vec<String>,
     pub linked_support_levels: Vec<(String, u16)>,
-    /// Enabled active skill IDs in the main socket group when it has > 1 active skill.
-    /// Normalized and cleared by Core (`GroupRpn`) before evaluation or export.
+    /// Resolved from the selected socket group, never from other copies of the skill.
+    #[serde(skip)]
+    pub skill_executor: Option<crate::SkillExecutor>,
+    /// GroupRpn consumes these IDs except where an embedded action needs
+    /// its ordered socket context for subsequent session evaluations.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linked_group_actives: Vec<String>,
     /// Enabled active gems `(skill_id, level, corrupted)` in the main socket group in group order.
@@ -534,6 +537,13 @@ impl BuildSpec {
         })
     }
 
+    pub(crate) fn proxy_skill(&self) -> bool {
+        matches!(
+            self.skill_executor,
+            Some(crate::SkillExecutor::Clone | crate::SkillExecutor::Companion)
+        )
+    }
+
     pub(crate) fn can_hit(&self) -> bool {
         !self.deals_no_hit_damage && !self.deals_no_damage
     }
@@ -634,6 +644,7 @@ impl Default for BuildSpec {
             skill_set_index: 0,
             linked_supports: Vec::new(),
             linked_support_levels: Vec::new(),
+            skill_executor: None,
             linked_group_actives: Vec::new(),
             linked_group_active_gems: Vec::new(),
             linked_group_supports: Vec::new(),
@@ -870,7 +881,7 @@ pub enum TriggerStatus {
     InvalidGroup,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Rates {
     pub trigger_status: Option<TriggerStatus>,
     empowered_attack_ms: Option<f64>,
@@ -2740,6 +2751,13 @@ fn stage4_rates(
         |ctx: TagMask| p.action_speed(ctx | elements, ctx.matches(TagMask::SPELL, TagMask::NONE));
 
     let mut trigger_rates = trigger_budget(&build.triggers);
+    if build.proxy_skill() {
+        return Rates {
+            total_trigger_rate: trigger_rates.values().sum(),
+            trigger_rates,
+            ..Default::default()
+        };
+    }
     let skill_id = build.skill_level.as_ref().map(|(id, _)| id);
     let scheduled = skill_id
         .and_then(|id| trigger_rates.get(id))
@@ -2751,7 +2769,9 @@ fn stage4_rates(
         && (skill_ctx.matches(TagMask::TRIGGERED, TagMask::NONE)
             || (skill_ctx.matches(TagMask::SECONDARY, TagMask::NONE)
                 && crate::resolve::has_ci(&build.active_skill_types, "Persistent")));
-    let needs_trigger = build.trigger_group.is_some() || event_hit;
+    let needs_trigger = build.trigger_group.is_some()
+        || event_hit
+        || (build.skill_executor == Some(crate::SkillExecutor::Trigger) && !hits.hands.is_empty());
     let triggered = if snap.inhibited {
         (needs_trigger || scheduled.is_some()).then_some((0., TriggerStatus::Inhibited))
     } else if needs_trigger {
