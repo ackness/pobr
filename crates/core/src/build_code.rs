@@ -15,6 +15,7 @@ use crate::build_document::{BuildMeta, Gem};
 use crate::calc::BuildSpec;
 use crate::clipboard::{ClipboardDecoder, LineDecode};
 use crate::pack::GamePack;
+use crate::resolve::jewels::{Colour, Colours, attach_identity};
 use crate::resolve::{PktLog, UnsupLog, equipment};
 use crate::rules::{ConditionKey, ScenarioVar, UnsupportedEntry};
 use crate::types::{LocaleCode, SlotKind, SourceDomain, SourcePacket};
@@ -275,11 +276,11 @@ pub(crate) fn import_build_xml(
         };
     // Socketed jewels can grant bonuses but do not count as equipped corrupted items.
     let mut grand_spectrums = 0usize;
-    let (mut ruby, mut emerald, mut sapphire) = (false, false, false);
+    let mut packless_colours = Colours::default();
     let mut record_color = |line: &str| match line.trim().rsplit(' ').next() {
-        Some("Ruby") => ruby = true,
-        Some("Emerald") => emerald = true,
-        Some("Sapphire") => sapphire = true,
+        Some("Ruby") => packless_colours.record(Colour::Ruby),
+        Some("Emerald") => packless_colours.record(Colour::Emerald),
+        Some("Sapphire") => packless_colours.record(Colour::Sapphire),
         _ => {}
     };
     for (slot, base_pat, id, position) in equipped_slots {
@@ -327,7 +328,9 @@ pub(crate) fn import_build_xml(
             if sink.decoder.is_none() {
                 grand_spectrums += usize::from(is_grand_spectrum_text(raw));
             }
-            raw.lines().take(5).for_each(&mut record_color);
+            if pack.is_none() {
+                raw.lines().take(5).for_each(&mut record_color);
+            }
         }
         let pkt_start = build.packets.len();
         let anoint_start = build.allocated_passives.len();
@@ -468,7 +471,6 @@ pub(crate) fn import_build_xml(
                 continue;
             };
             jewel_base = Some(br);
-            record_color(&br.name);
             if hdr.radius.is_empty()
                 && br
                     .implicit_mods
@@ -495,14 +497,8 @@ pub(crate) fn import_build_xml(
     // XML order determines packet IDs. Publish the unique sockets in node order.
     build.socketed_jewels.sort_unstable_by_key(|j| j.0);
     build.socketed_jewel_anoints.sort_unstable_by_key(|j| j.0);
-    for (active, condition) in [
-        (ruby && emerald, ConditionKey::HasRubyEmerald),
-        (emerald && sapphire, ConditionKey::HasEmeraldSapphire),
-        (ruby && sapphire, ConditionKey::HasRubySapphire),
-    ] {
-        if active {
-            build.scenario.conditions.insert(condition);
-        }
+    if pack.is_none() {
+        packless_colours.apply(&mut build);
     }
     if grand_spectrums > 0 {
         build
@@ -528,6 +524,12 @@ pub(crate) fn import_build_xml(
     }
     if let Some(extra) = native {
         crate::build_export::restore_inputs(&mut build, &extra.text)?;
+    }
+    if pack.is_some()
+        && (!build.socketed_jewels.is_empty()
+            || build.packets.iter().any(crate::resolve::is_player_jewel))
+    {
+        build.refresh_jewel_colours();
     }
     for (node, id) in seen_sockets {
         meta.slot_item_ids.insert(format!("Jewel {node}"), id);
@@ -829,48 +831,10 @@ impl<'a> ItemDecodeSink<'a> {
                     .and_then(|(p, dec)| dec.canonical_unique_jewel_name(p, name))
                     .unwrap_or(name)
             });
-        let pack_ref = self.pack;
-        let push_jewel_limit_marker = |out_packets: &mut Vec<SourcePacket>, start: usize| {
-            if !out_packets[start..].is_empty() {
-                return;
-            }
-            let base_limited =
-                base.is_some_and(|b| pack_ref.is_some_and(|p| p.jewel_limits.contains_key(&b.id)));
-            let name_limited = jewel_unique_name
-                .is_some_and(|name| pack_ref.is_none_or(|p| p.jewel_limits.contains_key(name)));
-            if !base_limited && !name_limited {
-                return;
-            }
-            out_packets.push(SourcePacket {
-                instance_id: crate::types::SourceInstanceId(format!(
-                    "import_item_{item_id}_jewel_meta"
-                )),
-                domain: SourceDomain::Item {
-                    slot: SlotKind::Jewel,
-                    is_local_section: false,
-                },
-                slots: Vec::new(),
-                provenance: crate::types::Provenance {
-                    entity_id: base.map(|b| b.id.clone()).unwrap_or_default(),
-                    unique: hdr.unique,
-                    unique_name: jewel_unique_name.map(Into::into),
-                    ..Default::default()
-                },
-            });
-        };
         if let ItemSource::TreeJewel(nid) = source
             && !jewel_anoints.is_empty()
         {
             build.socketed_jewel_anoints.push((nid, jewel_anoints));
-        }
-        if clean_mods.is_empty() && runes.is_empty() {
-            if is_jewel_source {
-                let start = out_packets.len();
-                push_jewel_limit_marker(out_packets, start);
-            }
-            return Ok(((hdr.socket_class.is_some() || self.pack.is_none())
-                && !aug_names.is_empty())
-            .then(|| Box::new(crate::Augments::new(aug_names))));
         }
         let item_dom = SourceDomain::Item {
             slot,
@@ -945,18 +909,6 @@ impl<'a> ItemDecodeSink<'a> {
             out_packets,
         )?;
         if is_jewel_source {
-            for p in &mut out_packets[out_start..] {
-                if p.provenance.entity_id.is_empty()
-                    && let Some(br) = base
-                {
-                    p.provenance.entity_id = br.id.clone();
-                }
-                if p.provenance.unique_name.is_none()
-                    && let Some(name) = jewel_unique_name
-                {
-                    p.provenance.unique_name = Some(name.into());
-                }
-            }
             if let ItemSource::TreeJewel(nid) = source
                 && let Some(pack) = self.pack
             {
@@ -973,7 +925,15 @@ impl<'a> ItemDecodeSink<'a> {
                 }
                 out_packets.retain(|p| !p.slots.is_empty());
             }
-            push_jewel_limit_marker(out_packets, out_start);
+            attach_identity(
+                out_packets,
+                out_start,
+                self.pack,
+                base,
+                hdr.unique,
+                jewel_unique_name,
+                || format!("import_item_{item_id}_jewel_meta"),
+            );
         }
         Ok(augments)
     }

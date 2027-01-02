@@ -3190,23 +3190,40 @@ fn flame_breath_spends_one_available_power_charge_for_the_running_channel() {
 
 #[test]
 fn periodic_hits_count_one_instance_even_when_the_skill_repeats() {
-    let metrics = [MainHandAvgHit, CombinedAps, HitDps];
-    // Barrage repeats multiply per-use attacks, never a periodic instance's pulse rate.
-    let mut twister = physical(100.);
-    twister.skill_level = Some(level_20("TwisterPlayer"));
-    twister.active_buffs.push(level_20("BarragePlayer"));
-    let tw = pobr_core::Session::open_with_pack(twister, load_pack())
-        .unwrap()
-        .eval_with_sources(&metrics);
+    // A faster weapon changes usage speed, but a Twister still pulses once per second.
+    let twister = BuildSpec {
+        skill_level: Some(level_20("TwisterPlayer")),
+        weapons: vec![main_hand(100., 2., 5.)],
+        ..weapon_without_implicits(BASIC_SPEAR)
+    };
+    let fast = checked(pack_eval(
+        twister,
+        &[MainHandAvgHit, CombinedAps, CombinedDps],
+    ));
+    approx(fast.skill_use["hit_rate"], 1.);
+    approx(fast.metrics[&CombinedDps], fast.metrics[&MainHandAvgHit]);
+    let effective_rate = fast.metrics[&CombinedDps] / fast.metrics[&MainHandAvgHit];
+    assert!((effective_rate - fast.metrics[&CombinedAps]).abs() > 0.1);
+
+    let metrics = [MainHandAvgHit, OffHandAvgHit, CombinedAps, HitDps];
+    let barrage = |id| BuildSpec {
+        skill_level: Some(level_20(id)),
+        active_buffs: vec![level_20("BarragePlayer")],
+        ..physical(100.)
+    };
+    let session =
+        pobr_core::Session::open_with_pack(barrage("TwisterPlayer"), load_pack()).unwrap();
+    let tw = session.eval_with_sources(&metrics);
     assert!(tw.barrage_comparison.is_none());
+    let plain = session.eval(&metrics);
+    assert_eq!(tw.metrics, plain.metrics);
+    assert_eq!(tw.skill_use, plain.skill_use);
     approx(tw.skill_use["expected_repeats"], 2.);
     approx(tw.skill_use["hit_rate"], 1.);
     approx(tw.metrics[&HitDps], tw.metrics[&MainHandAvgHit]);
 
-    let mut ice_shot = physical(100.);
-    ice_shot.skill_level = Some(level_20("IceShotPlayer"));
-    ice_shot.active_buffs.push(level_20("BarragePlayer"));
-    let is = pack_eval(ice_shot, &metrics);
+    // Repeats multiply per-use attacks, never a periodic instance's pulse rate.
+    let is = pack_eval(barrage("IceShotPlayer"), &metrics);
     approx(is.skill_use["expected_repeats"], 2.);
     let repeat_scale = is.skill_use["repeat_damage_mult"] / 100.;
     approx(
@@ -3216,7 +3233,7 @@ fn periodic_hits_count_one_instance_even_when_the_skill_repeats() {
 }
 
 #[test]
-fn periodic_hit_intervals_preserve_usage_rate_and_avoid_repeat_overlap() {
+fn dual_wielded_sand_disks_pulse_independently_of_attack_speed() {
     let metrics = [MainHandAvgHit, OffHandAvgHit, CombinedAps, HitDps];
 
     // Sand disks pulse at 1000/150 Hz and strike simultaneously when dual wielding.
@@ -3253,51 +3270,6 @@ fn periodic_hit_intervals_preserve_usage_rate_and_avoid_repeat_overlap() {
             common::assert_no_unsupported_stat(&out, stat);
         }
     }
-
-    // Triggered periodic skills require an explicit trigger rate and then pulse at their interval.
-    let screams = skill("EternalScreamsPlayer", 20);
-    let unknown = pack_eval(screams.clone(), &metrics);
-    approx(unknown.skill_use["active_hit_rate"], 2.);
-    assert!(!unknown.skill_use.contains_key("hit_rate"));
-    assert!(unknown.unavailable_metrics.contains_key(&HitDps));
-    approx(unknown.metrics[&HitDps], 0.);
-    common::assert_no_unsupported_stat(&unknown, "active_skill_damage_tick_interval_ms");
-    assert_reason(&unknown, "missing_scenario_input:trigger_rate");
-    let mut stopped = screams.clone();
-    set_var(&mut stopped, ScenarioVar::TriggerRate, 0.);
-    let idle = pack_eval(stopped, &metrics);
-    approx(idle.skill_use["hit_rate"], 0.);
-    approx(idle.metrics[&HitDps], 0.);
-    assert!(!idle.unavailable_metrics.contains_key(&HitDps));
-
-    let mut active_screams = screams;
-    set_var(&mut active_screams, ScenarioVar::TriggerRate, 1.);
-    let active = pack_eval(active_screams, &metrics);
-    approx(active.skill_use["hit_rate"], 2.);
-    approx(
-        active.metrics[&HitDps],
-        active.metrics[&MainHandAvgHit] * 2.,
-    );
-
-    // Barrage repeats multiply per-use attacks, never a periodic instance's pulse rate.
-    let mut twister = physical(100.);
-    twister.skill_level = Some(level_20("TwisterPlayer"));
-    twister.active_buffs.push(level_20("BarragePlayer"));
-    let tw = pack_eval(twister, &metrics);
-    approx(tw.skill_use["expected_repeats"], 2.);
-    approx(tw.skill_use["hit_rate"], 1.);
-    approx(tw.metrics[&HitDps], tw.metrics[&MainHandAvgHit]);
-
-    let mut ice_shot = physical(100.);
-    ice_shot.skill_level = Some(level_20("IceShotPlayer"));
-    ice_shot.active_buffs.push(level_20("BarragePlayer"));
-    let is = pack_eval(ice_shot, &metrics);
-    approx(is.skill_use["expected_repeats"], 2.);
-    let repeat_scale = is.skill_use["repeat_damage_mult"] / 100.;
-    approx(
-        is.metrics[&HitDps],
-        is.metrics[&MainHandAvgHit] * (1. + 2. * repeat_scale) * is.metrics[&CombinedAps],
-    );
 }
 
 #[test]
@@ -4273,13 +4245,7 @@ fn current_mana_and_high_mana_scale_their_own_spell_effects() {
 }
 
 fn assert_no_missing_mana(report: &EvalReport) {
-    assert!(
-        !report
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "missing_scenario_input:missing_mana_pct")
-    );
+    common::assert_no_reason(report, "missing_scenario_input:missing_mana_pct");
 }
 
 #[test]
@@ -4929,18 +4895,30 @@ fn granted_attacks_keep_their_own_base_and_shield_steps() {
 fn periodic_triggers_distinguish_active_pulses_from_missing_and_zero_activation() {
     for (skill_id, ms) in [("EternalScreamsPlayer", 500.), ("GeyserPlayer", 150.)] {
         let mut b = skill(skill_id, 20);
-        let run = |b| pack_eval(b, &[HitDps, MainHandAvgHit]);
+        let rate = 1000. / ms;
+        let run = |b| pack_eval(b, &[HitDps, MainHandAvgHit, OffHandAvgHit, CombinedAps]);
         let unknown = run(b.clone());
-        approx(unknown.skill_use["active_hit_rate"], 1000. / ms);
+        approx(unknown.skill_use["active_hit_rate"], rate);
         assert!(unknown.unavailable_metrics.contains_key(&HitDps));
         assert!(unknown.metrics[&MainHandAvgHit] > 0.);
+        assert!(!unknown.skill_use.contains_key("hit_rate"));
+        approx(unknown.metrics[&HitDps], 0.);
+        common::assert_no_unsupported_stat(&unknown, "active_skill_damage_tick_interval_ms");
+        assert_reason(&unknown, "missing_scenario_input:trigger_rate");
+
         set_var(&mut b, ScenarioVar::TriggerRate, 0.);
         let idle = run(b.clone());
         assert!(idle.unavailable_metrics.is_empty());
+        approx(idle.skill_use["hit_rate"], 0.);
         approx(idle.metrics[&HitDps], 0.);
+
         set_var(&mut b, ScenarioVar::TriggerRate, 1.);
         let active = run(b);
-        approx(active.skill_use["hit_rate"], 1000. / ms);
+        approx(active.skill_use["hit_rate"], rate);
+        approx(
+            active.metrics[&HitDps],
+            active.metrics[&MainHandAvgHit] * rate,
+        );
     }
 }
 
@@ -6050,6 +6028,8 @@ fn wave4_mainline_b_tricolor_stone_skin_tailwind_soulless_indomitable_doryani_an
         approx(r[&PhysMaxHit], t0[&PhysMaxHit] / taken);
         assert_eq!(r[&EvadeChance] > t0[&EvadeChance], time < 4.);
     }
+    // Custom inputs without a socket inventory can provide the pair explicitly.
+    assert_pack(tri.clone(), [(MainHandAvgHit, 110.)]);
     let t1 = run(tri);
     approx(t0[&MainHandAvgHit], 80.0); // 20% fire res
     approx(t1[&MainHandAvgHit], 110.0); // 20% fire resistance minus 30% Exposure
@@ -9856,13 +9836,7 @@ fn wave2b_sand_disks_and_blade_plunge() {
         &[("sand_disk_final_area_of_effect_+%_final", -200.)],
     ));
     let r_sd1_shrink = pack_eval(sd1_shrink, &[MainHandAvgHit]);
-    assert!(
-        !r_sd1_shrink
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "sand_disk_final_area_of_effect_+%_final")
-    );
+    common::assert_no_unsupported_stat(&r_sd1_shrink, "sand_disk_final_area_of_effect_+%_final");
     assert!(
         r_sd1_shrink.skill_use["sand_disk_final_radius_m"]
             < r_sd1_shrink.skill_use["sand_disk_radius_m"]
@@ -10287,13 +10261,7 @@ fn wave2b_main_supports_cascade_vampirism_sharpened_blazing_nova() {
         "Metadata/Items/Weapons/OneHandWeapons/OneHandSwords/FourOneHandSword14Endgame".into(),
     ));
     let cast = pack_eval(caster, &[MainHandAvgHit]);
-    assert!(
-        !cast
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == timer)
-    );
+    common::assert_no_unsupported_stat(&cast, timer);
     assert!(
         !cast
             .relevant_vars
@@ -10827,15 +10795,7 @@ fn wave2b_charges_bear_stance_dual_wield_ambush_and_flags() {
     // Sanguimancy (8415): life_remnants_gain_per_globe=1 is resolved cleanly as skill-grant marker.
     inf.allocated_passives.push(8415);
     let r_sang = pack_eval(inf, &[MainHandAvgHit]);
-    assert!(
-        !r_sang
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "life_remnants_gain_per_globe"),
-        "Sanguimancy marker should resolve cleanly: {:?}",
-        r_sang.coverage_gate.unsupported
-    );
+    common::assert_no_unsupported_stat(&r_sang, "life_remnants_gain_per_globe");
 
     // Honest classifications: As the Whispers Demand, Gemling Thaumaturgy, Historic Abyss jewels.
     let mut whispers = physical(100.);
@@ -13666,57 +13626,38 @@ fn crossbow_ammo_and_reload_counts_keep_their_own_windows() {
     // Loading is non-damaging. Each shot uses the granted attack and pays
     // the weapon reload once per magazine, including ammunition quality.
     let metrics = [MainHandAvgHit, CombinedAps];
-    for (ammo, shot, bolts, speed) in [
-        ("GalvanicRoundsAmmoPlayer", "GalvanicRoundsPlayer", 23., 0.8),
-        ("RapidShotAmmoPlayer", "RapidShotPlayer", 100., 1.),
-    ] {
-        let mut loaded = xbow_skill(ammo, 20);
-        loaded.skill_quality = 20;
-        let mut direct = xbow_skill(shot, 20);
-        direct.skill_quality = 20;
-        let actual = eval_pack(&pack, loaded, &metrics);
-        let reference = eval_pack(&pack, direct, &metrics);
-        assert!(actual.metrics[&MainHandAvgHit] > 0.);
-        approx(
-            actual.metrics[&MainHandAvgHit],
-            reference.metrics[&MainHandAvgHit],
-        );
-        approx(
-            actual.skill_use["mana_cost"],
-            reference.skill_use["mana_cost"],
-        );
-        let reload = f64::from(xbow_base.weapon.unwrap().reload_time_ms) / 1000.;
-        let shot_time = reference.metrics[&CombinedAps].recip() - reload;
-        approx(
-            actual.metrics[&CombinedAps].recip(),
-            shot_time + reload / (bolts * speed),
-        );
-    }
-
-    // Nonzero stat sets on crossbow ammo select the granted attack's part while
-    // keeping ammo reload stats, attack timing, shot cost, and support types.
+    let reload = f64::from(xbow_base.weapon.unwrap().reload_time_ms) / 1000.;
     for (ammo, shot, set_index, bolts, speed) in [
+        (
+            "GalvanicRoundsAmmoPlayer",
+            "GalvanicRoundsPlayer",
+            0,
+            23.,
+            0.8,
+        ),
+        ("RapidShotAmmoPlayer", "RapidShotPlayer", 0, 100., 1.),
         (
             "FragmentationRoundsAmmoPlayer",
             "FragmentationRoundsPlayer",
-            1u8,
+            1,
             1.,
             1.,
         ),
         (
             "GalvanicRoundsAmmoPlayer",
             "GalvanicRoundsPlayer",
-            1u8,
+            1,
             23.,
             0.8,
         ),
     ] {
-        let mut loaded = xbow_skill(ammo, 20);
-        loaded.skill_quality = 20;
-        loaded.skill_set_index = set_index;
-        let mut direct = xbow_skill(shot, 20);
-        direct.skill_quality = 20;
-        direct.skill_set_index = set_index;
+        let part = |id| BuildSpec {
+            skill_quality: 20,
+            skill_set_index: set_index,
+            ..xbow_skill(id, 20)
+        };
+        let loaded = part(ammo);
+        let direct = part(shot);
         let actual = eval_pack(&pack, loaded.clone(), &metrics);
         let reference = eval_pack(&pack, direct, &metrics);
         assert!(actual.metrics[&MainHandAvgHit] > 0.);
@@ -13728,27 +13669,22 @@ fn crossbow_ammo_and_reload_counts_keep_their_own_windows() {
             actual.skill_use["mana_cost"],
             reference.skill_use["mana_cost"],
         );
-        let reload = f64::from(xbow_base.weapon.unwrap().reload_time_ms) / 1000.;
         let shot_time = reference.metrics[&CombinedAps].recip() - reload;
         approx(
             actual.metrics[&CombinedAps].recip(),
             shot_time + reload / (bolts * speed),
         );
-        let set0 = eval_pack(&pack, xbow_skill(ammo, 20), &[MainHandAvgHit]);
+        // Nonzero sets must select the granted attack's part and retain support eligibility.
+        if set_index == 0 {
+            continue;
+        }
         if ammo == "FragmentationRoundsAmmoPlayer" {
+            let set0 = eval_pack(&pack, xbow_skill(ammo, 20), &[MainHandAvgHit]);
             assert!(actual.metrics[&MainHandAvgHit] > set0.metrics[&MainHandAvgHit] * 10.);
         }
         let supported = with_support(loaded, "SupportFreshClipPlayerTwo");
         let r_sup = eval_pack(&pack, supported, &[MainHandAvgHit]);
-        assert!(
-            !r_sup
-                .coverage_gate
-                .unsupported
-                .iter()
-                .any(|e| e.reason == "inapplicable_support"),
-            "nonzero ammo stat set must keep granted attack support eligibility: {:?}",
-            r_sup.coverage_gate.unsupported
-        );
+        common::assert_no_reason(&r_sup, "inapplicable_support");
     }
 
     // Invalid stat set indices and invalid levels on crossbow ammo fail closed.
@@ -14041,14 +13977,7 @@ fn local_weapon_ancestral_boost_applies_only_to_actual_strike_and_owning_hand() 
         let mut non_strike = skill(skill_id, 20);
         non_strike.equipped_bases = vec![(WeaponMain, AKOYAN_SPEAR.into())];
         let r = pack_eval(non_strike.clone(), &[MainHandAvgHit]);
-        assert!(
-            !r.coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.stat_id == TIMER),
-            "unexpected unsupported {TIMER} on {skill_id}: {:?}",
-            r.coverage_gate.unsupported
-        );
+        common::assert_no_unsupported_stat(&r, TIMER);
         assert!(!r.skill_use.contains_key("ancestral_interval_seconds"));
         assert!(!r.skill_use.contains_key("ancestral_echoes"));
         assert!(!r.skill_use.contains_key("ancestral_effect_mult"));
@@ -14240,13 +14169,7 @@ fn ambushing_lucky_damage_and_corrupted_blood_scope_to_ambushing_attack_and_owni
     sandblast.skip_base_implicits = true;
     sandblast.allocated_passives.push(8478); // Weapon Mastery: Malice (30% Ambushing CB)
     let r_sb_off = pack_eval(sandblast.clone(), &[MainHandAvgHit]);
-    assert!(
-        !r_sb_off
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == GLOBAL_CB)
-    );
+    common::assert_no_unsupported_stat(&r_sb_off, GLOBAL_CB);
     assert!(
         !r_sb_off
             .skill_use
@@ -15051,15 +14974,7 @@ fn track3_buff_support_atziri_radiance_distance_and_wither() {
         .insert("DespairPlayer".into(), ("BlasphemyPlayer".into(), 20));
     link_main_support(&mut detached_curse, "SupportAtzirisAllurePlayer");
     let r_detached = run(detached_curse);
-    assert!(
-        !r_detached
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "curse_ignores_curse_limit"),
-        "unexpected unsupported on detached curse: {:?}",
-        r_detached.coverage_gate.unsupported
-    );
+    common::assert_no_unsupported_stat(&r_detached, "curse_ignores_curse_limit");
     assert_rejected_stat(&r_detached, "complex_mechanic", "curses_reflected_to_self");
 
     // 2. RadiancePlayer settles secondary Fire Ignite and supports Swift Affliction II + Ignite III.
@@ -15071,13 +14986,7 @@ fn track3_buff_support_atziri_radiance_distance_and_wither() {
     let r_rad = run(b_rad);
     assert!(r_rad.buff_stats[rad]["ground_ignite_dps"] > 0.);
     assert!(r_rad.buff_stats[rad]["ignite_duration_seconds"] > 0.);
-    assert!(
-        !r_rad
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "unmodeled_buff_support")
-    );
+    common::assert_no_reason(&r_rad, "unmodeled_buff_support");
 
     // 3. DistanceRamp on hit-capable buffs (HeraldOfIce + FarCombat II) emits
     //    missing_scenario_input:enemy_distance when unset, whereas non-hitting buffs stay unmodeled_buff_support.
@@ -15345,15 +15254,7 @@ fn track3_unmapped_combat_rules_details_and_exclusions() {
     approx(r_oil.skill_use["oil_exposure_pct"], 30.0);
     approx(r_oil.skill_use["oil_slow_pct"], -40.0);
     // All crossbow barrage stats route to excluded (complex_mechanic), zero unmapped_stat_id.
-    assert!(
-        !r_oil
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "unmapped_stat_id"),
-        "unexpected unmapped stats on OilGrenadePlayer: {:?}",
-        r_oil.coverage_gate.unsupported
-    );
+    common::assert_no_reason(&r_oil, "unmapped_stat_id");
     assert_rejected_stat(&r_oil, "complex_mechanic", "projectiles_crossbow_barrage");
 
     // 2. Zerphi's Legacy (`allowed: [Attack, Warcry]`): +50% AoE and +50% more Damage execute
@@ -16168,16 +16069,7 @@ fn wave3_crit_ignore_res_blackfire_duration_min_use_time_flameblast_and_ember_fu
         "pvp_skill_dot_attack_time_override_ms",
         100.,
     );
-    let r_excl = pack_eval(excl_b, &[MainHandAvgHit]);
-    assert!(r_excl.coverage_gate.unsupported.is_empty());
-    assert_eq!(r_excl.coverage_gate.excluded.len(), 2);
-    assert!(
-        r_excl
-            .coverage_gate
-            .excluded
-            .iter()
-            .all(|e| e.reason == "complex_mechanic")
-    );
+    common::assert_only_reason(&pack_eval(excl_b, &[MainHandAvgHit]), "complex_mechanic", 2);
 }
 
 #[test]
@@ -16188,11 +16080,6 @@ fn wave4_archon_ignite_sand_disk_poise_light_radius_and_buff_mechanics() {
     use pobr_core::MetricId::{CritMult, IgniteDps, MainHandAvgHit};
 
     let pack = load_pack();
-    let skill = |id: &str, lv: u16| BuildSpec {
-        skill_level: Some((id.into(), lv)),
-        ..Default::default()
-    };
-
     // 1. Elemental Archon on Ignite: main skill support and buff-hit support.
     let mut archon_base = skill("EmberFusilladePlayer", 20);
     let fb_base =
@@ -16353,13 +16240,7 @@ fn wave4_archon_ignite_sand_disk_poise_light_radius_and_buff_mechanics() {
     let mut dusk = skill("UniqueDuskVigilTriggeredBlazingClusterPlayer", 20);
     dusk.skill_set_index = 2;
     let r_dusk = eval_pack(&pack, dusk, &[MainHandAvgHit]);
-    assert!(
-        !r_dusk
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "active_skill_consumes_a_lightning_infusion")
-    );
+    common::assert_no_unsupported_stat(&r_dusk, "active_skill_consumes_a_lightning_infusion");
 
     // 2. Sand Disk travel distance + armour break (rarity scaling & CannotBreakArmour guard).
     let mut sd = skill("SandblastPlayer", 20);

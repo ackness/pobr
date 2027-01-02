@@ -19,20 +19,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         reg.register_single(format!("can_apply_additional_{name}"), vec![limit])?;
         reg.register_single(format!("stormweaver_{name}_effect_+%_final"), vec![effect])?;
     }
-    reg.register_single(
-        "double_number_of_poison_you_can_inflict",
-        vec![mflag(T::Player, F::DoubleAilmentLimit, TM::POISON)],
-    )?;
-    reg.register_single(
-        "poison_effect_+%_vs_non_poisoned_enemies",
-        vec![mt(
-            T::Player,
-            K::AilmentEffect,
-            INC,
-            TM::POISON,
-            vec![Tag::Cond(C::EnemyPoisoned, true)],
-        )],
-    )?;
     // The green template grants maximum ES despite the legacy delay stat name.
     #[rustfmt::skip]
     let motes = [
@@ -155,6 +141,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("bleeding_effect_+%_also_applies_to_blood_ground_physical_damage_over_time", K::Flag(F::BleedEffectToBloodGround), FLAG, TM::NONE),
         ("ground_surface_area_of_effect_+%_final", K::AreaOfEffect, MORE, TM::GROUND),
         ("quarterstaff_skills_that_consume_power_charges_count_as_consuming_x_additional_power_charges", K::ExtraChargesConsumed, FLAT, TM::QUARTERSTAFF | TM::POWER),
+        ("double_number_of_poison_you_can_inflict", K::Flag(F::DoubleAilmentLimit), FLAG, TM::POISON),
         ("cannot_poison_enemies_poisoned_by_non_necrotic_poison", K::Flag(F::NoRestackNonNecroticPoison), FLAG, TM::NONE),
         ("non_necrotic_poison_%_chance_to_reapply_on_expiry", K::PoisonReapplyChance, PERCENT, TM::POISON),
         ("keystone_auto_invocation", K::Flag(F::AutoInvocation), FLAG, TM::NONE),
@@ -323,17 +310,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("active_skill_minion_movement_velocity_+%_final", K::MovementSpeed, MORE, TM::MINION | TM::MOVE),
     ])?;
 
-    // `physical_witch8` (Bone Armour): flat Physical hit damage taken while Defiler is active.
-    reg.register_single(
-        "bones_buff_physical_damage_taken_+",
-        vec![mt(
-            T::Player,
-            K::DamageTaken,
-            FLAT,
-            TM::PHYS,
-            vec![Tag::at_least(V::DefilerStacks, 1.)],
-        )],
-    )?;
     // `physical_witch12` (Bone Spike): paired flag + Bone Spell crit bonus consuming 1 Defiler.
     reg.register_multi(
         vec![
@@ -519,16 +495,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
                 )
             })
             .into(),
-    )?;
-    reg.register_single(
-        "halve_evasion_rating_from_body",
-        vec![mt(
-            T::Player,
-            K::SlotEvasionPct,
-            MORE,
-            TM::BODY_ARMOUR,
-            vec![Tag::Scale(-50.)],
-        )],
     )?;
     register_conditions(reg)?;
     // Current default Surge duration is eight seconds, including the old minion-death ID.
@@ -731,16 +697,6 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("damage_+%_if_applied_damage_ailment_past_8_seconds", K::Damage, INC, TM::NONE, C::Within(V::SecondsSinceInflictedDamagingAilment, 8)),
         ("damage_+%_if_extracted_impale_past_8_seconds", K::Damage, INC, TM::NONE, C::Within(V::SecondsSinceExtractedImpale, 8)),
     ])?;
-    reg.register_single(
-        "crossbow_damage_+%_per_ammo_type_fired_in_past_10_seconds",
-        vec![mt(
-            T::Player,
-            K::Damage,
-            INC,
-            TM::CROSSBOW,
-            vec![Tag::per_var(V::CrossbowAmmoTypesFiredLastTenSeconds, 1.)],
-        )],
-    )?;
     reg.register_single(
         "notable_knockback_distance_+%_final_for_blocked_hits",
         vec![m(T::Enemy, K::KnockbackDistance, MORE, TM::ACTIVE_BLOCK)],
@@ -952,6 +908,10 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
     }
     #[rustfmt::skip]
     reg_tagged(reg, T::Player, &[
+        ("poison_effect_+%_vs_non_poisoned_enemies", K::AilmentEffect, INC, TM::POISON, Tag::Cond(C::EnemyPoisoned, true)),
+        // Bone Armour (physical_witch8) applies flat physical hit damage taken with Defiler active.
+        ("bones_buff_physical_damage_taken_+", K::DamageTaken, FLAT, TM::PHYS, Tag::at_least(V::DefilerStacks, 1.)),
+        ("halve_evasion_rating_from_body", K::SlotEvasionPct, MORE, TM::BODY_ARMOUR, Tag::Scale(-50.)),
         ("chance_to_gain_3_additional_exerted_attacks_%", K::ExertedAttacks, FLAT, TM::WARCRY, Tag::Scale(0.03)),
         ("archon_grants_movement_speed_+%", K::MovementSpeed, INC, TM::NONE, Tag::BuffGrant(SR::ArchonEffect)),
         ("archon_grants_all_elemental_resistance_+%", K::Resist, PERCENT, TM::ELEM, Tag::BuffGrant(SR::ArchonEffect)),
@@ -1049,6 +1009,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
     )?;
     #[rustfmt::skip]
     let per_var = [
+        ("crossbow_damage_+%_per_ammo_type_fired_in_past_10_seconds", K::Damage, TM::CROSSBOW, V::CrossbowAmmoTypesFiredLastTenSeconds, 1., None),
         ("energy_shield_recharge_rate_+%_per_5%_missing_energy_shield", K::EsRechargeRate, TM::NONE, V::MissingEnergyShieldPct, 5., None),
         ("arcane_surge_effect_on_self_+%_per_10%_missing_mana", K::BuffEffect, TM::ARCANE_SURGE, V::MissingManaPct, 10., None),
         ("mana_regeneration_rate_+%_per_10%_missing_mana", K::ManaRegen, TM::NONE, V::MissingManaPct, 10.0, None),
@@ -1091,24 +1052,18 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
     }
     reg.register_single(
         "lose_%_of_life_and_energy_shield_when_you_use_a_chaos_skill",
-        vec![
-            mt(
-                T::Player,
-                K::OnUseResourceLoss,
-                PERCENT,
-                TM::CHAOS | TM::LIFE,
-                vec![percent(SR::MaxLife)],
-            ),
-            mt(
-                T::Player,
-                K::OnUseResourceLoss,
-                PERCENT,
-                TM::CHAOS | TM::ES,
-                vec![percent(SR::MaxEs)],
-            ),
-        ],
-    )?;
-    Ok(())
+        [(TM::LIFE, SR::MaxLife), (TM::ES, SR::MaxEs)]
+            .map(|(pool, stat)| {
+                mt(
+                    T::Player,
+                    K::OnUseResourceLoss,
+                    PERCENT,
+                    TM::CHAOS | pool,
+                    vec![percent(stat)],
+                )
+            })
+            .into(),
+    )
 }
 
 fn register_groups(reg: &mut BindingRegistry) -> Result<(), String> {

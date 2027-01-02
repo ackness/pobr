@@ -747,6 +747,13 @@ fn voices_follows_the_parent_socket_and_native_slot_order() {
     let xml = build_xml(50, "Witch", &[&tree, &items]);
     let build = data.build(&xml);
     assert_eq!(build.allocated_passives, [344]);
+    // The Ruby in the granted socket has no allocation of its own.
+    assert!(
+        build
+            .scenario
+            .conditions
+            .contains(&ConditionKey::HasRubySapphire)
+    );
     let grant = &build.socketed_jewels[0].1[0].slots[0];
     assert_eq!(grant.stat_id, "unique_jewel_grants_x_voices_jewel_sockets");
     approx(grant.value, 2.);
@@ -910,26 +917,14 @@ Allocates Cooked</Item>
     let unique = raw.replace("Rarity: RARE", "Rarity: UNIQUE");
     let disambiguated_unique = data.eval(data.build(&unique), &[FireRes]);
     approx(disambiguated_unique.metrics[&FireRes], 8.);
-    assert!(
-        disambiguated_unique
-            .coverage_gate
-            .unsupported
-            .iter()
-            .all(|u| u.reason != "ambiguous_affinity_tags")
-    );
+    common::assert_no_reason(&disambiguated_unique, "ambiguous_affinity_tags");
     let colliding_unique = unique.replace(
         "+12% to Lightning Resistance\n+16% to Cold Resistance",
         "+12% to Lightning Resistance\nCannot be Shocked\n+16% to Cold Resistance\nCannot be Chilled",
     );
     let unknown = data.eval(data.build(&colliding_unique), &[FireRes]);
     approx(unknown.metrics[&FireRes], 0.);
-    assert!(
-        unknown
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "ambiguous_affinity_tags")
-    );
+    assert_reason(&unknown, "ambiguous_affinity_tags");
 
     // The jewel already grants Cooked, so allocating it again adds nothing.
     let cooked_gid = data
@@ -1115,6 +1110,51 @@ fn skill_set_xml(main: u8, groups: &[&str]) -> String {
         r#"<Skills activeSkillSet="1"><SkillSet id="1">{skills}
       </SkillSet></Skills>"#
     )
+}
+
+fn group_xml(class_attr: &str, main_group: usize, groups: &[(u8, &str)]) -> String {
+    let skills: String = groups
+        .iter()
+        .map(|(main, gems)| {
+            format!(r#"<Skill enabled="true" mainActiveSkill="{main}">{gems}</Skill>"#)
+        })
+        .collect();
+    format!(
+        r#"<PathOfBuilding2><Build level="90" {class_attr} mainSocketGroup="{main_group}"/><Skills activeSkillSet="1"><SkillSet id="1">{skills}</SkillSet></Skills></PathOfBuilding2>"#
+    )
+}
+
+fn xml_main(main_group: usize, groups: &[(u8, &str)]) -> String {
+    group_xml(r#"className="Witch""#, main_group, groups)
+}
+
+fn group_patch(
+    skill_level: (String, u16),
+    supports: &[&str],
+    actives: &[&str],
+    edit_active_group: bool,
+    active_minion: Option<(&str, u16, u8)>,
+) -> BuildPatch {
+    BuildPatch::SetSkillGroup {
+        skill_level,
+        skill_parent: None,
+        trigger_group: None,
+        skill_quality: 0,
+        skill_corrupted: false,
+        skill_detached_from_meta: false,
+        skill_set_index: 0,
+        linked_supports: supports.iter().map(|&s| s.into()).collect(),
+        linked_support_levels: vec![],
+        linked_group_actives: actives.iter().map(|&s| s.into()).collect(),
+        linked_group_active_gems: vec![],
+        edit_active_group,
+        active_minion: active_minion.map(|(id, lv, idx)| (id.into(), lv, idx)),
+        has_squire: false,
+    }
+}
+
+fn switch_to(id: &str) -> BuildPatch {
+    group_patch(level_20(id), &[], &[], false, None)
 }
 
 fn socket_tree(node: u32, item_ids: &[u16]) -> String {
@@ -2623,7 +2663,7 @@ Implicits: 0
         meta: Default::default(),
     }));
     assert!(!rt_false.meta.expect("meta").has_native_inputs);
-    assert!(rt_false.build.import_unsupported.is_empty());
+    common::assert_clean_import(&rt_false.build);
     assert_eq!(
         rt_false.build.scenario.conditions,
         b_false.scenario.conditions
@@ -2656,7 +2696,7 @@ Implicits: 0
         meta: Default::default(),
     });
     let conflict_rt = data.code(&conflict_code);
-    assert!(conflict_rt.build.import_unsupported.is_empty());
+    common::assert_clean_import(&conflict_rt.build);
 
     let metrics = [MaxLife, MaxMana, CombinedDps, FireRes];
     let eval = |b| data.eval(b, &metrics).metrics;
@@ -2905,7 +2945,161 @@ fn wave4_stat_set_index_child_support_granted_skill_and_fake_hit_poison() {
 }
 
 #[test]
-fn wave4_atziri_low_life_demon_form_breach_ingenuity_radius_jewels_and_tri_color() {
+fn jewel_exposure_tracks_the_last_active_ruby_across_edits() {
+    let data = imports();
+    let emerald = item_roll(
+        "RARE",
+        &["Green", "Emerald"],
+        &[
+            "Inflict Elemental Exposure on Hit while you have a Ruby and an Emerald socketed in your tree",
+        ],
+    );
+    let items = item_set_xml(
+        &[
+            &emerald,
+            &life_roll("Red", "Ruby", 10),
+            &item_roll("NORMAL", &["Time-Lost Ruby"], &[]),
+        ],
+        &equipped_slots(&[]),
+    );
+    let build = |rubies: &str| {
+        let tree = format!(
+            r#"<Tree activeSpec="1"><Spec nodes="2491,32763,344"><Sockets>
+            <Socket nodeId="2491" itemId="1"/>{rubies}</Sockets></Spec></Tree>"#
+        );
+        let mut b = data.build(&build_xml(90, "Witch", &[&tree, &items]));
+        b.spell_base = Some(spell(&[pobr_core::DamageType::Fire], 100.));
+        b.scenario.enemy_resists[1] = 20.;
+        set_var(&mut b, ScenarioVar::SecondsSinceHitOnTarget, 0.);
+        b
+    };
+    let red = r#"<Socket nodeId="32763" itemId="2"/>"#;
+    let extra = r#"<Socket nodeId="344" itemId="3"/>"#;
+    let metrics = [MainHandAvgHit, MaxLife];
+    let fresh = data.session(build(""));
+    let expected = checked(fresh.eval(&metrics)).metrics;
+    approx(expected[&MainHandAvgHit], 80.);
+    let remove = BuildPatch::RemoveJewel { graph_id: 32763 };
+    let refund = BuildPatch::DeallocatePassive { graph_id: 32763 };
+    let mut session = data.session(build(red));
+    let batch = session
+        .eval_batch(
+            &[vec![], vec![remove.clone()], vec![refund.clone()]],
+            &metrics,
+        )
+        .unwrap();
+    assert_eq!(batch.complete, [true; 3]);
+    let life = expected[&MaxLife];
+    approx(batch.values[0], 110.);
+    assert_eq!(batch.values[1..], [life + 10., 80., life, 80., life]);
+    // A gear jewel can supply the missing colour. Removing its packet clears the preview too.
+    let packet = entity_item_pkt(
+        "gear_ruby",
+        SlotKind::Jewel,
+        "Metadata/Items/Jewels/JewelStr",
+        false,
+        &[],
+    );
+    let instance_id = packet.instance_id.clone();
+    let paired = session.build().scenario.conditions.clone();
+    session.apply_patch(&refund);
+    for (equip, unequip) in [
+        (
+            BuildPatch::AllocatePassive { graph_id: 32763 },
+            remove.clone(),
+        ),
+        (
+            BuildPatch::AddPacket { packet },
+            BuildPatch::RemovePacket { instance_id },
+        ),
+    ] {
+        session.apply_patch(&equip);
+        assert_eq!(session.build().scenario.conditions, paired);
+        approx(
+            checked(session.eval(&metrics)).metrics[&MainHandAvgHit],
+            110.,
+        );
+        session.apply_patch(&unequip);
+        assert_eq!(
+            session.build().scenario.conditions,
+            fresh.build().scenario.conditions
+        );
+        assert_eq!(checked(session.eval(&metrics)).metrics, expected);
+    }
+
+    let two = data.session(build(&format!("{red}{extra}")));
+    let one = checked(two.eval_patched(&[remove], &metrics));
+    approx(one.metrics[&MainHandAvgHit], 110.);
+    approx(one.metrics[&MaxLife], life);
+
+    // Older clipboard packets stored the display title instead of a native base ID.
+    let original = build(red);
+    let check_saved = |entity: &str, raw: &str, damage| {
+        let mut saved = original.clone();
+        let p = &mut saved
+            .socketed_jewels
+            .iter_mut()
+            .find(|(node, _)| *node == 32763)
+            .unwrap()
+            .1[0];
+        p.instance_id = SourceInstanceId("ui_jewel:saved".into());
+        p.provenance.entity_id = entity.to_owned();
+        p.provenance.raw_text = Some(raw.into());
+        assert_pack(saved, [(MainHandAvgHit, damage)]);
+    };
+    for (entity, raw, damage) in [
+        (
+            "Red Gem",
+            "Item Class: Jewels\nRarity: Rare\nRed Gem\nRuby\n--------",
+            110.,
+        ),
+        (
+            "风暴",
+            "物品类别: 珠宝\n稀 有 度: 稀有\n风暴\n失落的红玉\n--------",
+            110.,
+        ),
+        (
+            "False Ruby",
+            "Rarity: RARE\nFalse Ruby\nDiamond\nImplicits: 0",
+            80.,
+        ),
+        ("Ruby", "Rarity: RARE\nRuby\n--------\nRuby", 80.),
+        ("紅寶石", "稀有度：普通\n紅寶石\n--------", 110.),
+        ("Ruby", "Rarity: Magic\nFaded Ruby\n--------", 80.),
+        (
+            "Ruby",
+            "Item Class: Rings\nRarity: Magic\nRuby\n--------",
+            80.,
+        ),
+        (
+            "Metadata/Items/Jewels/JewelDiamond",
+            "Rarity: NORMAL\nRuby",
+            80.,
+        ),
+    ] {
+        check_saved(entity, raw, damage);
+    }
+    for (rarity, title, damage) in [
+        (
+            "Item Class: Jewels\nRarity: Magic",
+            "Humming Ruby of the Lynx",
+            110.,
+        ),
+        ("Rarity: MAGIC", "Swift Time-Lost Ruby", 110.),
+        ("稀 有 度: 魔法", "迅捷的红玉", 110.),
+        ("稀有度：魔法", "迅捷的時迭紅寶石", 110.),
+        ("Rarity: Magic", "Rubylicious", 80.),
+        ("Rarity: Magic", "Ruby of Sapphire", 80.),
+        ("Rarity: Magic", "Ruby Diamond", 80.),
+        ("Rarity: Magic", "Ruby Ring", 80.),
+        ("稀有度：魔法", "红玉翡翠", 80.),
+    ] {
+        check_saved(title, &format!("{rarity}\n{title}\n--------\nRuby"), damage);
+    }
+}
+
+#[test]
+fn imported_ring_reflection_jewel_radius_and_low_life_follow_equipment_edits() {
     let data = imports();
 
     // Reserve Life with four buffs and equip a mirrored ring plus three jewel colours.
@@ -3017,29 +3211,15 @@ Upgrades Radius to Medium
         4.,
     );
     let r_invalid = data.eval(invalid_radius, &[MainHandAvgHit]);
-    assert!(
-        r_invalid
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "local_jewel_display_radius_change" && u.value == 4.),
-        "expected unrecognized local_jewel_display_radius_change=4 to fail closed: {:?}",
-        r_invalid.coverage_gate.unsupported
-    );
+    assert_rejected(&r_invalid, |u| {
+        u.stat_id == "local_jewel_display_radius_change" && u.value == 4.
+    });
     let dup_upgrade = xml.replace(
         radius,
         &format!("{radius}\nUpgrades Radius to Medium\nUpgrades Radius to Large"),
     );
     let r_dup = data.eval(data.build(&dup_upgrade), &[MainHandAvgHit]);
-    assert!(
-        r_dup
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "local_jewel_display_radius_change"),
-        "expected duplicate radius upgrade to fail closed: {:?}",
-        r_dup.coverage_gate.unsupported
-    );
+    assert_rejected(&r_dup, |u| u.stat_id == "local_jewel_display_radius_change");
     for condition in [
         ConditionKey::DuringFlask,
         ConditionKey::UsedLifeFlaskRecently,
@@ -3093,71 +3273,58 @@ Upgrades Radius to Medium
     approx(life_lost(&no_mirror), 150.0);
     approx(life_lost(&no_source), 275.0);
 
-    // These comparisons require reservation costs and tree coordinates.
-    let has_v4_pack = data
-        .pack
-        .find_skill_level("HeraldOfIcePlayer", 0, 20)
-        .is_some_and(|l| l.spirit_reservation > 0)
-        && data
-            .pack
+    let mut no_atziri = build.clone();
+    no_atziri.life_reserved_groups.clear();
+    for group in no_atziri.reservation_groups.iter_mut().flatten() {
+        group.gems.retain(|gem| gem.skill_id != COMMUNION);
+    }
+    let mut no_atd = build.clone();
+    no_atd.radius_jewel_grants.clear();
+    let eval_hit = |b| data.eval(b, &[MainHandAvgHit]).metrics[&MainHandAvgHit];
+    let batch = session
+        .eval_batch(
+            &[vec![BuildPatch::RemoveJewel { graph_id: 32763 }]],
+            &[MainHandAvgHit],
+        )
+        .unwrap();
+    for gid in [32763, 19955] {
+        let mut partial = (*data.pack).clone();
+        partial
             .passives
-            .iter()
-            .any(|n| n.graph_id == 32763 && n.pos.is_some());
-    if has_v4_pack {
-        let mut no_atziri = build.clone();
-        no_atziri.life_reserved_groups.clear();
-        for group in no_atziri.reservation_groups.iter_mut().flatten() {
-            group.gems.retain(|gem| gem.skill_id != COMMUNION);
-        }
-        let mut no_atd = build.clone();
-        no_atd.radius_jewel_grants.clear();
-        let eval_hit = |b| data.eval(b, &[MainHandAvgHit]).metrics[&MainHandAvgHit];
-        let batch = session
-            .eval_batch(
-                &[vec![BuildPatch::RemoveJewel { graph_id: 32763 }]],
-                &[MainHandAvgHit],
-            )
-            .unwrap();
-        for gid in [32763, 19955] {
-            let mut partial = (*data.pack).clone();
-            partial
-                .passives
-                .iter_mut()
-                .find(|n| n.graph_id == gid)
-                .unwrap()
-                .pos = None;
-            let mut missing_positions = build.clone();
-            missing_positions.radius_jewel_grants.push((
-                32763,
-                840,
-                true,
-                notable_effect.into(),
-                10.0,
-            ));
-            let report = eval_pack(&Arc::new(partial), missing_positions, &[MainHandAvgHit]);
-            assert!(!report.complete);
-            assert_eq!(
-                report
-                    .coverage_gate
-                    .unsupported
-                    .iter()
-                    .filter(|u| u.reason == "missing_passive_positions")
-                    .count(),
-                2
-            );
-        }
-        let [hit_full, hit_no_ll, hit_no_atd] = [build, no_atziri, no_atd].map(eval_hit);
-        approx(batch.metric(0, 0), hit_no_atd);
-        // Execute III grants 30% more damage on low Life.
-        approx_eps(hit_full / hit_no_ll, 1.30, 1e-3);
-        // Endless Blizzard (19955) lies within 840 units of socket 32763.
-        assert!(
-            hit_full > hit_no_atd,
-            "Against the Darkness must boost hit: {hit_no_atd} -> {hit_full}"
+            .iter_mut()
+            .find(|n| n.graph_id == gid)
+            .unwrap()
+            .pos = None;
+        let mut missing_positions = build.clone();
+        missing_positions
+            .radius_jewel_grants
+            .push((32763, 840, true, notable_effect.into(), 10.0));
+        let report = eval_pack(&Arc::new(partial), missing_positions, &[MainHandAvgHit]);
+        assert!(!report.complete);
+        assert_eq!(
+            report
+                .coverage_gate
+                .unsupported
+                .iter()
+                .filter(|u| u.reason == "missing_passive_positions")
+                .count(),
+            2
         );
     }
+    let [hit_full, hit_no_ll, hit_no_atd] = [build, no_atziri, no_atd].map(eval_hit);
+    approx(batch.metric(0, 0), hit_no_atd);
+    // Execute III grants 30% more damage on low Life.
+    approx_eps(hit_full / hit_no_ll, 1.30, 1e-3);
+    // Endless Blizzard (19955) lies within 840 units of socket 32763.
+    assert!(
+        hit_full > hit_no_atd,
+        "Against the Darkness must boost hit: {hit_no_atd} -> {hit_full}"
+    );
+}
 
-    // Demon Form defaults to ten stacks unless Chaos Inoculation blocks it.
+#[test]
+fn demon_form_defaults_to_ten_stacks_and_is_blocked_by_chaos_inoculation() {
+    let data = imports();
     let make_df = |in_df: bool, ci: bool, stacks: Option<f64>| {
         let mut b = skill("ArcPlayer", 20);
         if in_df {
@@ -3190,38 +3357,22 @@ Upgrades Radius to Medium
         make_df(true, false, Some(0.)).metrics[&MainHandAvgHit],
         without_form[&MainHandAvgHit]
     );
-
-    // Twister's native hit interval is independent of attack speed.
-    let tw = data.eval(
-        BuildSpec {
-            weapons: vec![main_hand(100., 2.0, 5.0)],
-            ..skill("TwisterPlayer", 20)
-        },
-        &[MainHandAvgHit, CombinedAps, CombinedDps],
-    );
-    let eff_rate = tw.metrics[&CombinedDps] / tw.metrics[&MainHandAvgHit];
-    assert!(
-        (eff_rate - tw.metrics[&CombinedAps]).abs() > 0.1,
-        "Twister hit_rate_override must decouple hit_dps rate ({eff_rate}) from cast APS ({})",
-        tw.metrics[&CombinedAps]
-    );
 }
 
 #[test]
-fn wave4_mystic_attunement_arcane_archery_phylactery_and_timelost_radius_effect() {
+fn mystic_attunement_and_arcane_archery_scale_imported_items_until_refunded() {
     let data = imports();
     let passive_with = |stat: &str| {
         data.pack
             .passives
             .iter()
             .find(|n| n.stats.iter().any(|(s, _)| s == stat))
-            .map(|n| n.graph_id)
+            .unwrap_or_else(|| panic!("missing passive with {stat}"))
+            .graph_id
     };
     let mystic = "equipped_jewellery_effect_of_bonuses_+%";
     let archery = "keystone_arcane_archery";
-    let (Some(mystic_id), Some(aa_id)) = (passive_with(mystic), passive_with(archery)) else {
-        return;
-    };
+    let [mystic_id, aa_id] = [mystic, archery].map(passive_with);
     let tree = format!(r#"<Tree activeSpec="1"><Spec nodes="{mystic_id},{aa_id}"/></Tree>"#);
     let skills = skill_set_xml(1, &[&gem_xml("ArcPlayer", 20)]);
     let config = r#"<Config activeConfigSet="1"><ConfigSet id="1">
@@ -3776,12 +3927,12 @@ Grants a Frenzy Charge on use"
         report
     };
     let r = check_freeze(&empowered);
-    assert!(
-        r.flasks
-            .iter()
-            .filter(|f| f.charm_slot.is_some())
-            .all(|f| f.uses_from_full == 0)
-    );
+    let uses: Vec<_> = r
+        .flasks
+        .iter()
+        .filter_map(|f| Some((f.charm_slot?, f.uses_from_full)))
+        .collect();
+    assert_eq!(uses, [(1, 0), (6, 0)]);
     // The unique version grants recharge chance instead of a second freeze modifier.
     for p in &mut empowered.packets {
         if let Some(c) = &mut p.provenance.charm
@@ -4228,7 +4379,6 @@ fn flask_expiry_and_expended_charms_do_not_change_full_charge_previews() {
         );
         match count {
             2 => {
-                assert!(!r.complete);
                 assert_only_reason(&r, "invalid_flask_parameters", 2);
                 approx(r.metrics[&GuardPool], 0.);
                 assert!(!flask.on_use.contains_key("guard_on_expiry"));
@@ -4241,7 +4391,6 @@ fn flask_expiry_and_expended_charms_do_not_change_full_charge_previews() {
                 approx(flask.on_use["guard_duration_seconds"], 10.);
             }
             _ => {
-                assert!(!r.complete);
                 assert_only_reason(&r, "complex_mechanic", 1);
                 approx(r.metrics[&GuardPool], 600.);
             }
@@ -4915,7 +5064,7 @@ fn two_handed_weapon_and_offhand_combinations_require_their_keystones() {
         meta: Default::default(),
     });
     let reimported = data.code(&exported);
-    assert!(reimported.build.import_unsupported.is_empty());
+    common::assert_clean_import(&reimported.build);
 
     // `UnequipBase { slot: WeaponOff }` clears off-hand slot aliases (`Quiver` / `Armour(Focus)`).
     let unequipped = checked(
@@ -5042,24 +5191,13 @@ fn projected_reservations_control_life_and_meta_curse_removal() {
     let mut ci = ghost.clone();
     add_stat(&mut ci, "ci", "keystone_chaos_inoculation", 1.);
     let r = data.eval(ci.clone(), &[LifeBeforeHit]);
-    assert!(
-        r.coverage_gate
-            .unsupported
-            .iter()
-            .any(|e| e.reason == "insufficient_life_to_reserve")
-    );
+    assert_reason(&r, "insufficient_life_to_reserve");
     assert_eq!(r.metrics[&LifeBeforeHit], 1.);
     let g = &mut ci.reservation_groups.as_mut().unwrap()[0];
     g.gems.push(g.gems[1].clone());
     let invalid = data.eval(ci, &[LifeBeforeHit]);
+    assert_reason(&invalid, "invalid_life_reservation_group");
     assert_eq!(invalid.spirit_budget.unwrap().reserved, None);
-    assert!(
-        invalid
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|e| e.reason == "invalid_life_reservation_group")
-    );
     ghost.reservation_groups.as_mut().unwrap()[0].enabled = false;
     approx(
         checked(data.eval(ghost, &[LifeBeforeHit])).metrics[&LifeBeforeHit],
@@ -5243,21 +5381,14 @@ fn bound_monster_reservations_follow_the_socket_and_round_the_pool_once() {
     let mut b = data.build(&xml(&[&beast]));
     add_stat(&mut b, "pool", "base_spirit", 100.);
     let session = data.session(b);
-    let patch = |monster: &str| BuildPatch::SetSkillGroup {
-        skill_level: level_20("SummonBeastPlayer"),
-        skill_parent: None,
-        trigger_group: None,
-        skill_quality: 0,
-        skill_corrupted: false,
-        skill_detached_from_meta: false,
-        skill_set_index: 0,
-        linked_supports: vec![],
-        linked_support_levels: vec![],
-        linked_group_actives: vec![],
-        linked_group_active_gems: vec![],
-        edit_active_group: true,
-        active_minion: Some((monster.into(), 20, 1)),
-        has_squire: false,
+    let patch = |monster: &str| {
+        group_patch(
+            level_20("SummonBeastPlayer"),
+            &[],
+            &[],
+            true,
+            Some((monster, 20, 1)),
+        )
     };
     assert_eq!(
         session
@@ -6257,12 +6388,7 @@ fn execution_types_follow_ammo_and_support_grants() {
             r.unavailable_metrics[&CombinedDps],
             "unmodeled_proxy_damage"
         );
-        assert!(
-            !r.coverage_gate
-                .unsupported
-                .iter()
-                .any(|e| e.reason == "invalid_skill_grant")
-        );
+        common::assert_no_reason(&r, "invalid_skill_grant");
     }
     let mut rejected = socket_group_input(3, &[archer, ice, "SupportDismemberPlayer"]);
     rejected.skill_parent = Some(ice.into());
@@ -6352,22 +6478,7 @@ fn proxy_groups_reserve_once_and_keep_supports_on_their_actors() {
         Some(pobr_core::SkillExecutor::Clone)
     );
     dual.weapons = vec![main_hand(100., 1., 0.)];
-    let direct = BuildPatch::SetSkillGroup {
-        skill_level: level_20(ice),
-        skill_parent: None,
-        trigger_group: None,
-        skill_quality: 0,
-        skill_corrupted: false,
-        skill_detached_from_meta: false,
-        skill_set_index: 0,
-        linked_supports: vec![],
-        linked_support_levels: vec![],
-        linked_group_actives: vec![],
-        linked_group_active_gems: vec![],
-        edit_active_group: false,
-        active_minion: None,
-        has_squire: false,
-    };
+    let direct = switch_to(ice);
     let mut session = data.session(dual);
     let batch = session
         .eval_batch(&[vec![], vec![direct.clone()], vec![]], &[MainHandAvgHit])
@@ -6659,12 +6770,7 @@ fn trigger_groups_preserve_cooldowns_energy_caps_selection_and_inhibited_state()
     let r = data.eval(non_meta, &metrics);
     approx(r.metrics[&MainHandAvgHit], 984.);
     assert_no_unsupported_stat(&r, "trigger_rate");
-    assert!(
-        !r.coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "invalid_trigger_group")
-    );
+    common::assert_no_reason(&r, "invalid_trigger_group");
 
     // A trigger link's shorter cooldown (200ms) must not overwrite a spell's longer cooldown (6000ms).
     let mut frost =
@@ -7215,14 +7321,7 @@ fn standalone_banner_switch_preserves_source_and_session_state() {
         },
     );
     let r_malformed = imp.eval(malformed, &[FireRes]);
-    assert!(!r_malformed.complete);
-    assert!(
-        r_malformed
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "invalid_standalone_banner")
-    );
+    assert_reason(&r_malformed, "invalid_standalone_banner");
 }
 
 #[test]
@@ -8558,22 +8657,14 @@ fn review_regressions_import_reservation_coverage_mana_and_meta() {
         &[EMPTY_TREE, &gear_xml(&[("Body Armour", cn_unique)])],
     ));
     let cn_imp = import_build_code(&cn_code, Some(pack), Some(&cn_dec)).unwrap();
-    assert!(
-        cn_imp.build.import_unsupported.is_empty(),
-        "{:?}",
-        cn_imp.build.import_unsupported
-    );
+    common::assert_clean_import(&cn_imp.build);
     let doc = pobr_core::BuildDocument {
         build: cn_imp.build.clone(),
         meta: cn_imp.meta.clone().unwrap(),
     };
     let exported = pobr_core::export_build_code(doc, pack, Some(cn_lp), &cn_dec).unwrap();
     let reimp = import_build_code(&exported, Some(pack), Some(&cn_dec)).unwrap();
-    assert!(
-        reimp.build.import_unsupported.is_empty(),
-        "{:?}",
-        reimp.build.import_unsupported
-    );
+    common::assert_clean_import(&reimp.build);
 
     // EnduringLegacyReservationPlayer must NOT meta-link non-Buff MountedChargePlayer.
     let group =
@@ -8790,17 +8881,21 @@ fn review_regressions_import_reservation_coverage_mana_and_meta() {
         stat_sources(&bat_imp.build, "minion_chaos_resistance_%")
             .any(|(_, v)| (v - 32.).abs() < 1e-6)
     );
+}
 
-    // Orphan meta_links fails closed and never strips aura_effect_+%.
-    for buffs in [vec![], vec![level_20("GhostDancePlayer")]] {
-        let orphan = BuildSpec {
-            active_buffs: buffs,
-            meta_links: [("DespairPlayer".into(), level_20("BlasphemyPlayer"))].into(),
-            ..passive_build("aura", &[("aura_effect_+%", 20.)])
-        };
-        let r = data.eval(orphan, &[MaxLife]);
-        assert_reason(&r, "orphan_meta_link");
-        assert_rejected_stat(&r, "unexecuted_mod_key", "aura_effect_+%");
+#[test]
+fn orphan_meta_links_preserve_unexecuted_aura_and_curse_effects() {
+    for (id, stat) in [("aura", "aura_effect_+%"), ("curse", "curse_effect_+%")] {
+        for buffs in [vec![], vec![level_20("GhostDancePlayer")]] {
+            let orphan = BuildSpec {
+                active_buffs: buffs,
+                meta_links: [("DespairPlayer".into(), level_20("BlasphemyPlayer"))].into(),
+                ..passive_build(id, &[(stat, 20.)])
+            };
+            let r = imports().eval(orphan, &[MaxLife]);
+            assert_reason(&r, "orphan_meta_link");
+            assert_rejected_stat(&r, "unexecuted_mod_key", stat);
+        }
     }
 }
 
@@ -9127,7 +9222,7 @@ fn track1c_socketed_augments_fox_idol_and_affinity_isolation() {
     // 2. Empty-socket Atziri's Splendour, unverified socket lines, no-`{` Soul Core, and Buckler + Idol of Silk.
     let spl_empty = "Rarity: UNIQUE\nAtziri's Splendour\nSacrificial Regalia\nArmour: 300\nEvasion: 300\nEnergy Shield: 700\nImplicits: 0\nThis item gains bonuses from Socketed Soul Cores as though it was also Gloves";
     let spl_empty_imp = data.gear_import(&[("Body Armour", spl_empty)]);
-    assert!(spl_empty_imp.build.import_unsupported.is_empty());
+    common::assert_clean_import(&spl_empty_imp.build);
     checked(data.eval(spl_empty_imp.build, &[MaxEs]));
 
     // Socketed Atziri's Splendour with unverified socket lines must NOT silently pass.
@@ -9147,11 +9242,7 @@ fn track1c_socketed_augments_fox_idol_and_affinity_isolation() {
     // zero placeholder updates, only exact match) must normalize cleanly.
     let spl_no_brace = "Rarity: UNIQUE\nAtziri's Splendour\nSacrificial Regalia\nArmour: 300\nEvasion: 300\nEnergy Shield: 700\nSockets: S\nRune: Jiquani's Thesis\nImplicits: 2\n{enchant}{rune}Increases and Reductions to Movement Speed also\n{enchant}{rune}apply to Energy Shield Recharge Rate\nThis item gains bonuses from Socketed Soul Cores as though it was also Boots";
     let spl_nb_imp = data.gear_import(&[("Body Armour", spl_no_brace)]);
-    assert!(
-        spl_nb_imp.build.import_unsupported.is_empty(),
-        "{:?}",
-        spl_nb_imp.build.import_unsupported
-    );
+    common::assert_clean_import(&spl_nb_imp.build);
     assert!(
         spl_nb_imp
             .build
@@ -9168,27 +9259,17 @@ fn track1c_socketed_augments_fox_idol_and_affinity_isolation() {
     // Buckler + 60% socketed effect + Idol of Silk must NOT silently drop companions_gain_onslaught_when_you_parry.
     let buckler_raw = "Rarity: RARE\nTest Buckler\nLeather Buckler\nEvasion: 100\nSockets: S\nRune: Idol of Silk\nImplicits: 1\n{enchant}{rune}15% increased Block chance while your Companion is in your Presence\n60% increased effect of Socketed Augment Items";
     let buckler_r = data.eval(data.gear(&[("Weapon 2", buckler_raw)]), &[BlockChance]);
-    assert!(!buckler_r.complete);
-    assert_rejected_stat(
-        &buckler_r,
-        "unverified_socket_grants",
-        "companions_gain_onslaught_when_you_parry",
-    );
-    assert!(buckler_r.coverage_gate.unsupported.iter().any(|u| {
+    assert_rejected(&buckler_r, |u| {
         u.reason == "unverified_socket_grants"
             && u.stat_id == "companions_gain_onslaught_when_you_parry"
             && u.instance_id.0 == "import_item_1_augments"
-    }));
+    });
 
     // 3. 2x Fox Idol on a +60% socketed effect chest normalizes cleanly, preserves augment
     //    provenance even when every line is consumed, counts both Idols, and applies Shaman Bonded.
     let double_fox = "Rarity: RARE\nTwin Fox Robe\nVile Robe\nEnergy Shield: 500\nSockets: S S\nRune: Fox Idol\nRune: Fox Idol\nImplicits: 2\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\n60% increased effect of Socketed Augment Items";
     let df_imp = data.gear_import(&[("Body Armour", double_fox)]);
-    assert!(
-        df_imp.build.import_unsupported.is_empty(),
-        "{:?}",
-        df_imp.build.import_unsupported
-    );
+    common::assert_clean_import(&df_imp.build);
     assert!(
         df_imp
             .build
@@ -9197,15 +9278,7 @@ fn track1c_socketed_augments_fox_idol_and_affinity_isolation() {
             .any(|p| p.provenance.augments.is_some())
     );
     let df_no_pack = Session::open(df_imp.build.clone()).unwrap().eval(&[MaxEs]);
-    assert!(
-        !df_no_pack
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "empty_packet"),
-        "{:?}",
-        df_no_pack.coverage_gate.unsupported
-    );
+    common::assert_no_reason(&df_no_pack, "empty_packet");
     let mut df_spirit = df_imp.build.clone();
     add_stat(
         &mut df_spirit,
@@ -9384,17 +9457,8 @@ fn track1c_socketed_augments_fox_idol_and_affinity_isolation() {
         "pack: None import must preserve provenance.augments"
     );
     let no_pack_r = Session::open(no_pack_imp.build).unwrap().eval(&[MaxEs]);
-    assert!(!no_pack_r.complete);
     assert_reason(&no_pack_r, "missing_game_pack");
-    assert!(
-        !no_pack_r
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "empty_packet"),
-        "{:?}",
-        no_pack_r.coverage_gate.unsupported
-    );
+    common::assert_no_reason(&no_pack_r, "empty_packet");
 }
 
 #[test]
@@ -9506,19 +9570,6 @@ fn track1c_charge_double_effect_cloud_fork_and_squire_curse_gates() {
         "unexecuted_mod_key",
         "curse_effect_+%",
     );
-    for (buffs, reason) in [
-        (vec![], "orphan_meta_link"),
-        (vec![level_20("GhostDancePlayer")], "orphan_meta_link"),
-    ] {
-        let orphan_curse = BuildSpec {
-            active_buffs: buffs,
-            meta_links: [("DespairPlayer".into(), level_20("BlasphemyPlayer"))].into(),
-            ..passive_build("curse", &[("curse_effect_+%", 20.)])
-        };
-        let r = data.eval(orphan_curse, &[MaxLife]);
-        assert_reason(&r, reason);
-        assert_rejected_stat(&r, "unexecuted_mod_key", "curse_effect_+%");
-    }
     let bad_buff_curse = BuildSpec {
         active_buffs: vec![level_20("UnknownNonexistentBuff")],
         ..passive_build("curse", &[("curse_effect_+%", 20.)])
@@ -9843,17 +9894,7 @@ fn multi_active_skill_group_routes_rpn_exclusive_supports_and_roundtrips_half_ex
     // GA2 #1: selecting a multi-active group as `mainSocketGroup` (including switching
     // `mainActiveSkill`) must preserve RPN routing, numeric outputs, and `coverage_gate`,
     // while keeping truly inapplicable supports fail-closed.
-    let xml_main = |main_group: usize, groups: &[(u8, &str)]| -> String {
-        let skills: String = groups
-            .iter()
-            .map(|(main, gems)| {
-                format!(r#"<Skill enabled="true" mainActiveSkill="{main}">{gems}</Skill>"#)
-            })
-            .collect();
-        format!(
-            r#"<PathOfBuilding2><Build level="90" class="Witch" mainSocketGroup="{main_group}"/><Skills activeSkillSet="1"><SkillSet id="1">{skills}</SkillSet></Skills></PathOfBuilding2>"#
-        )
-    };
+    let xml_main = |main, groups: &[(u8, &str)]| group_xml(r#"class="Witch""#, main, groups);
     let eval_group = |xml: &str| {
         let mut b = imp.build(xml);
         b.base_life = 1000.;
@@ -10110,21 +10151,21 @@ fn multi_active_skill_group_routes_rpn_exclusive_supports_and_roundtrips_half_ex
     //    without a duplicate `secondary_support:*` entry from `attach_group_buff_supports`.
     let bd42_unk = bd42 + &gem_xml("SupportNonexistentFooPlayer", 1);
     let r_bd42_unk_sel = eval_group(&xml_main(2, &[(1, &spark), (1, &bd42_unk)]));
-    assert!(r_bd42_unk_sel.coverage_gate.unsupported.iter().any(|u| {
+    assert_rejected(&r_bd42_unk_sel, |u| {
         u.instance_id.0.starts_with("linked_support:")
             && u.stat_id == "SupportNonexistentFooPlayer"
             && u.reason == "unknown_linked_support"
-    }));
+    });
     assert!(!r_bd42_unk_sel.coverage_gate.unsupported.iter().any(|u| {
         u.instance_id.0.starts_with("secondary_support:")
             && u.stat_id == "SupportNonexistentFooPlayer"
     }));
     let r_bd42_unk_other = eval_group(&xml_main(1, &[(1, &spark), (1, &bd42_unk)]));
-    assert!(r_bd42_unk_other.coverage_gate.unsupported.iter().any(|u| {
+    assert_rejected(&r_bd42_unk_other, |u| {
         u.instance_id.0.starts_with("secondary_support:")
             && u.stat_id == "SupportNonexistentFooPlayer"
             && u.reason == "unknown_linked_support"
-    }));
+    });
 
     // 6. Manual `BuildSpec` attaching the same `grants_player_buff` support on both `linked_supports`
     //    and `active_buff_supports` deduplicates via shared `global_supports` (never doubles LifeRegen).
@@ -10169,17 +10210,6 @@ fn multi_active_skill_group_routes_rpn_exclusive_supports_and_roundtrips_half_ex
 fn multi_active_web_group_normalization_matches_core_rpn_and_preserves_candidate_checks() {
     let imp = imports();
     let spark = gem_xml("SparkPlayer", 20);
-    let xml_main = |main_group: usize, groups: &[(u8, &str)]| -> String {
-        let skills: String = groups
-            .iter()
-            .map(|(main, gems)| {
-                format!(r#"<Skill enabled="true" mainActiveSkill="{main}">{gems}</Skill>"#)
-            })
-            .collect();
-        format!(
-            r#"<PathOfBuilding2><Build level="90" className="Witch" mainSocketGroup="{main_group}"/><Skills activeSkillSet="1"><SkillSet id="1">{skills}</SkillSet></Skills></PathOfBuilding2>"#
-        )
-    };
 
     // Counterexample 1: Arc + Spark + Arcane Surge + Prolonged Duration (`seconds_since_supported_mana_threshold = 9`).
     // Arcane Surge adds `Duration` in RPN round 2 so Prolonged Duration stays active on Arc.
@@ -10239,25 +10269,13 @@ fn multi_active_web_group_normalization_matches_core_rpn_and_preserves_candidate
         .vars
         .insert(ScenarioVar::SecondsSinceSupportedManaThreshold, 9.0);
     let sess_base = imp.session(base_spark);
-    let patch_arc = BuildPatch::SetSkillGroup {
-        skill_level: level_20("ArcPlayer"),
-        skill_parent: None,
-        trigger_group: None,
-        skill_quality: 0,
-        skill_corrupted: false,
-        skill_detached_from_meta: false,
-        skill_set_index: 0,
-        linked_supports: vec![
-            "SupportArcaneSurgePlayer".into(),
-            "ProlongedDurationSupportPlayer".into(),
-        ],
-        linked_support_levels: vec![],
-        linked_group_actives: vec!["ArcPlayer".into(), "SparkPlayer".into()],
-        linked_group_active_gems: vec![],
-        edit_active_group: false,
-        active_minion: None,
-        has_squire: false,
-    };
+    let patch_arc = group_patch(
+        level_20("ArcPlayer"),
+        &["SupportArcaneSurgePlayer", "ProlongedDurationSupportPlayer"],
+        &["ArcPlayer", "SparkPlayer"],
+        false,
+        None,
+    );
     let batch_arc = sess_base
         .eval_batch(&[vec![patch_arc]], &[CombinedDps])
         .unwrap();
@@ -10303,22 +10321,13 @@ fn multi_active_web_group_normalization_matches_core_rpn_and_preserves_candidate
         r_xml_az.coverage_gate.unsupported
     );
 
-    let patch_az = BuildPatch::SetSkillGroup {
-        skill_level: level_20("ArcPlayer"),
-        skill_parent: None,
-        trigger_group: None,
-        skill_quality: 0,
-        skill_corrupted: false,
-        skill_detached_from_meta: false,
-        skill_set_index: 0,
-        linked_supports: vec!["SupportAncestralAidPlayer".into()],
-        linked_support_levels: vec![],
-        linked_group_actives: vec!["ArcPlayer".into(), "RaiseZombiePlayer".into()],
-        linked_group_active_gems: vec![],
-        edit_active_group: false,
-        active_minion: None,
-        has_squire: false,
-    };
+    let patch_az = group_patch(
+        level_20("ArcPlayer"),
+        &["SupportAncestralAidPlayer"],
+        &["ArcPlayer", "RaiseZombiePlayer"],
+        false,
+        None,
+    );
     let batch_az = sess_base
         .eval_batch(&[vec![patch_az]], &[CombinedDps])
         .unwrap();
@@ -10698,22 +10707,13 @@ fn remove_linked_support_and_set_skill_group_clear_pack_minion_last_support() {
     // resurrecting them from `active_buff_supports`.
     let sess_set = imp.session(b_one);
     let r_set_empty = checked(sess_set.eval_patched(
-        &[BuildPatch::SetSkillGroup {
-            skill_level: level_20("WolfPackPlayer"),
-            skill_parent: None,
-            trigger_group: None,
-            skill_quality: 0,
-            skill_corrupted: false,
-            skill_detached_from_meta: false,
-            skill_set_index: 0,
-            linked_supports: vec![],
-            linked_support_levels: vec![],
-            linked_group_actives: vec![],
-            linked_group_active_gems: vec![],
-            edit_active_group: true,
-            active_minion: Some((WOLF_COMPANION.into(), 20, 1)),
-            has_squire: false,
-        }],
+        &[group_patch(
+            level_20("WolfPackPlayer"),
+            &[],
+            &[],
+            true,
+            Some((WOLF_COMPANION, 20, 1)),
+        )],
         &[MinionMaxLife, MinionDps],
     ));
     approx(
@@ -10758,40 +10758,9 @@ fn remove_linked_support_and_set_skill_group_clear_pack_minion_last_support() {
 fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates_standalone_curses()
 {
     let imp = imports();
-    let xml_main = |class: &str, main_group: usize, groups: &[(u8, &str)]| -> String {
-        let skills: String = groups
-            .iter()
-            .map(|(main, gems)| {
-                format!(r#"<Skill enabled="true" mainActiveSkill="{main}">{gems}</Skill>"#)
-            })
-            .collect();
-        format!(
-            r#"<PathOfBuilding2><Build level="90" className="{class}" mainSocketGroup="{main_group}"/><Skills activeSkillSet="1"><SkillSet id="1">{skills}</SkillSet></Skills></PathOfBuilding2>"#
-        )
+    let xml_main = |class: &str, main, groups: &[(u8, &str)]| {
+        group_xml(&format!(r#"className="{class}""#), main, groups)
     };
-    let set_group = |skill_id: &str,
-                     level: u16,
-                     quality: u16,
-                     supports: &[&str],
-                     actives: &[&str],
-                     active_minion: Option<(&str, u16, u8)>,
-                     detached: bool| BuildPatch::SetSkillGroup {
-        skill_level: (skill_id.into(), level),
-        skill_parent: None,
-        trigger_group: None,
-        skill_quality: quality,
-        skill_corrupted: false,
-        skill_detached_from_meta: detached,
-        skill_set_index: 0,
-        linked_supports: supports.iter().map(|&s| s.into()).collect(),
-        linked_support_levels: vec![],
-        linked_group_actives: actives.iter().map(|&s| s.into()).collect(),
-        linked_group_active_gems: vec![],
-        edit_active_group: false,
-        active_minion: active_minion.map(|(id, lv, idx)| (id.into(), lv, idx)),
-        has_squire: false,
-    };
-
     // 1a. `projects_buff() == false` secondary-effect skill (`WolfPouncePlayer` + `SupportMarkForDeathPlayer`):
     //     `eval_batch([SetSkillGroup(WolfPouncePlayer)])` from `WolfShredPlayer` matches XML `mainSocketGroup=2`.
     let shred = gem_xml("WolfShredPlayer", 20);
@@ -10807,14 +10776,12 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
     let r_pounce_xml = imp.eval(prep_pounce(2), &[MainHandAvgHit, ArmourBreakAmount]);
     approx(r_pounce_xml.metrics[&ArmourBreakAmount], 130.);
     let sess_shred = imp.session(prep_pounce(1));
-    let patch_pounce = set_group(
-        "WolfPouncePlayer",
-        20,
-        0,
+    let patch_pounce = group_patch(
+        level_20("WolfPouncePlayer"),
         &["SupportMarkForDeathPlayer"],
         &[],
-        None,
         false,
+        None,
     );
     let batch_pounce = sess_shred
         .eval_batch(
@@ -10856,14 +10823,12 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
     let r_arc_base = checked(sess_arc.eval(&[CombinedDps]));
     assert!(r_arc_base.buff_stats["DespairPlayer"]["area_mult"] > 100.);
     assert!(r_arc_base.buff_stats["DespairPlayer"]["curse_delay_mult"] > 100.);
-    let patch_despair = set_group(
-        "DespairPlayer",
-        20,
-        0,
+    let patch_despair = group_patch(
+        level_20("DespairPlayer"),
         &["SupportRitualisticCursePlayer"],
         &[],
-        None,
         false,
+        None,
     );
     let batch_despair = sess_arc
         .eval_batch(&[vec![patch_despair.clone()]], &[CombinedDps])
@@ -10885,20 +10850,10 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
     b_stateful.class_name.clear();
     b_stateful.base_life = 1000.;
     let edit_group =
-        |skill_id: &str, level: u16, supports: &[&str], active_minion: Option<(&str, u16, u8)>| {
-            let mut patch = set_group(skill_id, level, 0, supports, &[], active_minion, false);
-            if let BuildPatch::SetSkillGroup {
-                edit_active_group, ..
-            } = &mut patch
-            {
-                *edit_active_group = true;
-            }
-            patch
-        };
+        |id, supports: &[&str], minion| group_patch(level_20(id), supports, &[], true, minion);
     let mut sess_stateful = imp.session(b_stateful);
     sess_stateful.apply_patch(&edit_group(
         "WindDancerPlayer",
-        20,
         &["SupportVitalityPlayerTwo"],
         None,
     ));
@@ -10906,17 +10861,17 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
         checked(sess_stateful.eval(&[LifeRegen])).metrics[&LifeRegen],
         20.,
     );
-    sess_stateful.apply_patch(&set_group("ArcPlayer", 20, 0, &[], &[], None, false));
+    sess_stateful.apply_patch(&switch_to("ArcPlayer"));
     approx(
         checked(sess_stateful.eval(&[LifeRegen])).metrics[&LifeRegen],
         20.,
     );
-    sess_stateful.apply_patch(&edit_group("WindDancerPlayer", 20, &[], None));
+    sess_stateful.apply_patch(&edit_group("WindDancerPlayer", &[], None));
     approx(
         checked(sess_stateful.eval(&[LifeRegen])).metrics[&LifeRegen],
         0.,
     );
-    sess_stateful.apply_patch(&set_group("ArcPlayer", 20, 0, &[], &[], None, false));
+    sess_stateful.apply_patch(&switch_to("ArcPlayer"));
     approx(
         checked(sess_stateful.eval(&[LifeRegen])).metrics[&LifeRegen],
         0.,
@@ -10933,11 +10888,10 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
         checked(sess_wolf.eval(&[CombinedDps])).buff_stats["WolfPackPlayer"]["minion_max_life"];
     sess_wolf.apply_patch(&edit_group(
         "WolfPackPlayer",
-        20,
         &["SupportMinionMasteryPlayer"],
         Some((WOLF_COMPANION, 20, 1)),
     ));
-    sess_wolf.apply_patch(&set_group("ArcPlayer", 20, 0, &[], &[], None, false));
+    sess_wolf.apply_patch(&switch_to("ArcPlayer"));
     let boosted_wolf_life =
         checked(sess_wolf.eval(&[CombinedDps])).buff_stats["WolfPackPlayer"]["minion_max_life"];
     assert!(
@@ -10946,7 +10900,6 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
     );
     sess_wolf.apply_patch(&edit_group(
         "WolfPackPlayer",
-        20,
         &[],
         Some((WOLF_COMPANION, 20, 1)),
     ));
@@ -10978,7 +10931,7 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
     });
     let r_wolf_linked = checked(sess_wolf_link.eval(&[MinionMaxLife]));
     approx(r_wolf_linked.metrics[&MinionMaxLife], expected_wolf_life);
-    sess_wolf_link.apply_patch(&set_group("CometPlayer", 20, 0, &[], &[], None, false));
+    sess_wolf_link.apply_patch(&switch_to("CometPlayer"));
     let r_comet_after = checked(sess_wolf_link.eval(&[CombinedDps]));
     approx(
         r_comet_after.buff_stats["WolfPackPlayer"]["minion_max_life"],
@@ -10993,6 +10946,22 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
         buffs: buffs.iter().map(|&b| b.into()).collect(),
     };
 
+    let invalid = ["SupportAncestralAidPlayer", "SupportHexBloomPlayer"];
+    let reject_buff_supports = |session: &Session, target: &str, metric| {
+        for bad in invalid {
+            let targeted = session.eval_patched(&[link_buff(bad, &[target])], &[metric]);
+            let implicit = session.eval_patched(&[link_buff(bad, &[])], &[metric]);
+            assert_reason(&targeted, "unmodeled_buff_support");
+            common::assert_same_unsupported(&targeted, &implicit);
+        }
+    };
+    let reject_minion_supports = |session: &Session, target: &str| {
+        for bad in invalid {
+            let r = session.eval_patched(&[link_buff(bad, &[target])], &[MinionMaxLife]);
+            assert_reason(&r, "inapplicable_support");
+        }
+    };
+
     // Single-active `WindDancerPlayer`: valid support works and persists after switching away,
     // additional non-main buff targets stay recorded, and invalid candidates fail closed.
     let herald = gem_xml("HeraldOfIcePlayer", 20);
@@ -11005,37 +10974,22 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
     b_wind_buff.class_name.clear();
     b_wind_buff.base_life = 1000.;
     let mut sess_wind_buff = imp.session(b_wind_buff);
-    for bad in ["SupportAncestralAidPlayer", "SupportHexBloomPlayer"] {
-        let rep =
-            sess_wind_buff.eval_patched(&[link_buff(bad, &["WindDancerPlayer"])], &[LifeRegen]);
-        let rep_empty = sess_wind_buff.eval_patched(&[link_buff(bad, &[])], &[LifeRegen]);
-        assert!(!rep.complete);
-        assert_reason(&rep, "unmodeled_buff_support");
+    reject_buff_supports(&sess_wind_buff, "WindDancerPlayer", LifeRegen);
+    // Linking the same support again must leave both lists unchanged.
+    for _ in 0..2 {
+        sess_wind_buff.apply_patch(&link_buff(
+            "SupportVitalityPlayerTwo",
+            &["WindDancerPlayer"],
+        ));
         assert_eq!(
-            rep.coverage_gate.unsupported,
-            rep_empty.coverage_gate.unsupported
+            sess_wind_buff.build().linked_supports,
+            ["SupportVitalityPlayerTwo"]
+        );
+        assert_eq!(
+            sess_wind_buff.build().socketed_supports,
+            ["SupportArcaneSurgePlayer", "SupportVitalityPlayerTwo"]
         );
     }
-    sess_wind_buff.apply_patch(&link_buff(
-        "SupportVitalityPlayerTwo",
-        &["WindDancerPlayer"],
-    ));
-    assert_eq!(
-        sess_wind_buff.build().linked_supports,
-        vec!["SupportVitalityPlayerTwo"]
-    );
-    assert_eq!(
-        sess_wind_buff.build().socketed_supports,
-        vec!["SupportArcaneSurgePlayer", "SupportVitalityPlayerTwo"]
-    );
-    sess_wind_buff.apply_patch(&link_buff(
-        "SupportVitalityPlayerTwo",
-        &["WindDancerPlayer"],
-    ));
-    assert_eq!(
-        sess_wind_buff.build().socketed_supports,
-        vec!["SupportArcaneSurgePlayer", "SupportVitalityPlayerTwo"]
-    );
     sess_wind_buff.apply_patch(&link_buff(
         "SupportMagnifiedAreaPlayerTwo",
         &["WindDancerPlayer", "HeraldOfIcePlayer"],
@@ -11051,7 +11005,7 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
     let r_wind_linked = checked(sess_wind_buff.eval(&[LifeRegen]));
     approx(r_wind_linked.metrics[&LifeRegen], 20.);
     assert!(r_wind_linked.buff_stats["HeraldOfIcePlayer"]["area_mult"] > 100.);
-    sess_wind_buff.apply_patch(&set_group("ArcPlayer", 20, 0, &[], &[], None, false));
+    sess_wind_buff.apply_patch(&switch_to("ArcPlayer"));
     let r_wind_after = checked(sess_wind_buff.eval(&[LifeRegen]));
     approx(r_wind_after.metrics[&LifeRegen], 20.);
     assert!(r_wind_after.buff_stats["HeraldOfIcePlayer"]["area_mult"] > 100.);
@@ -11072,12 +11026,7 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
         vec!["SupportHexBloomPlayer"]
     );
     let base_ww_life = checked(sess_ww.eval(&[MinionMaxLife])).metrics[&MinionMaxLife];
-    for bad in ["SupportAncestralAidPlayer", "SupportHexBloomPlayer"] {
-        let rep =
-            sess_ww.eval_patched(&[link_buff(bad, &["WerewolfPackPlayer"])], &[MinionMaxLife]);
-        assert!(!rep.complete);
-        assert_reason(&rep, "inapplicable_support");
-    }
+    reject_minion_supports(&sess_ww, "WerewolfPackPlayer");
     let mut sess_ww_dup = sess_ww.clone();
     sess_ww_dup.apply_patch(&link_buff("SupportHexBloomPlayer", &["WerewolfPackPlayer"]));
     assert_eq!(
@@ -11103,7 +11052,7 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
     );
     let boosted_ww_life = checked(sess_ww.eval(&[MinionMaxLife])).metrics[&MinionMaxLife];
     assert!(boosted_ww_life > base_ww_life + 100.);
-    sess_ww.apply_patch(&set_group("ArcPlayer", 20, 0, &[], &[], None, false));
+    sess_ww.apply_patch(&switch_to("ArcPlayer"));
     approx(
         checked(sess_ww.eval(&[CombinedDps])).buff_stats["WerewolfPackPlayer"]["minion_max_life"],
         boosted_ww_life,
@@ -11115,17 +11064,7 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
         + &gem_xml("ElementalWeaknessPlayer", 20)
         + &gem_xml("SupportHexBloomPlayer", 1);
     let sess_ww_plain = imp.session(imp.build(&xml_main("Witch", 1, &[(1, &ww_hex_plain)])));
-    for bad in ["SupportAncestralAidPlayer", "SupportHexBloomPlayer"] {
-        let rep =
-            sess_ww_plain.eval_patched(&[link_buff(bad, &["WerewolfPackPlayer"])], &[CombinedDps]);
-        let rep_empty = sess_ww_plain.eval_patched(&[link_buff(bad, &[])], &[CombinedDps]);
-        assert!(!rep.complete);
-        assert_reason(&rep, "unmodeled_buff_support");
-        assert_eq!(
-            rep.coverage_gate.unsupported,
-            rep_empty.coverage_gate.unsupported
-        );
-    }
+    reject_buff_supports(&sess_ww_plain, "WerewolfPackPlayer", CombinedDps);
 
     // Already-1-support `WolfPackPlayer`: `buffs: ["WolfPackPlayer"]` appends to `linked_supports`
     // without losing existing supports, fails closed on invalid supports, and survives group swap.
@@ -11146,12 +11085,7 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
         sess_wolf_one.build().socketed_supports,
         vec!["SupportAddedFireDamagePlayer"]
     );
-    for bad in ["SupportAncestralAidPlayer", "SupportHexBloomPlayer"] {
-        let rep =
-            sess_wolf_one.eval_patched(&[link_buff(bad, &["WolfPackPlayer"])], &[MinionMaxLife]);
-        assert!(!rep.complete);
-        assert_reason(&rep, "inapplicable_support");
-    }
+    reject_minion_supports(&sess_wolf_one, "WolfPackPlayer");
     sess_wolf_one.apply_patch(&link_buff(
         "SupportAddedFireDamagePlayer",
         &["WolfPackPlayer"],
@@ -11176,7 +11110,7 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
         checked(sess_wolf_one.eval(&[MinionMaxLife])).metrics[&MinionMaxLife],
         expected_wolf_two_life,
     );
-    sess_wolf_one.apply_patch(&set_group("CometPlayer", 20, 0, &[], &[], None, false));
+    sess_wolf_one.apply_patch(&switch_to("CometPlayer"));
     approx(
         checked(sess_wolf_one.eval(&[CombinedDps])).buff_stats["WolfPackPlayer"]["minion_max_life"],
         expected_wolf_two_life,
@@ -11369,15 +11303,22 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
     let r_spark_dual = checked(r_spark_dual);
     let sess_dual = imp.session(b_spark_dual);
     let r_patch_standalone = checked(sess_dual.eval_patched(
-        &[set_group(
-            "TemporalChainsPlayer",
-            20,
-            20,
-            &["SupportRitualisticCursePlayer"],
-            &[],
-            None,
-            true,
-        )],
+        &[BuildPatch::SetSkillGroup {
+            skill_level: level_20("TemporalChainsPlayer"),
+            skill_parent: None,
+            trigger_group: None,
+            skill_quality: 20,
+            skill_corrupted: false,
+            skill_detached_from_meta: true,
+            skill_set_index: 0,
+            linked_supports: vec!["SupportRitualisticCursePlayer".into()],
+            linked_support_levels: vec![],
+            linked_group_actives: vec![],
+            linked_group_active_gems: vec![],
+            edit_active_group: false,
+            active_minion: None,
+            has_squire: false,
+        }],
         &[FreezeDuration, ShockDuration],
     ));
     approx(r_patch_standalone.skill_use["mana_cost"], 178.);
@@ -11515,17 +11456,6 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
 #[test]
 fn multi_active_sibling_buff_removal_wolfpack_fallback_and_stale_group_supports() {
     let imp = imports();
-    let xml_main = |main_group: usize, groups: &[(u8, &str)]| -> String {
-        let skills: String = groups
-            .iter()
-            .map(|(main, gems)| {
-                format!(r#"<Skill enabled="true" mainActiveSkill="{main}">{gems}</Skill>"#)
-            })
-            .collect();
-        format!(
-            r#"<PathOfBuilding2><Build level="90" className="Witch" mainSocketGroup="{main_group}"/><Skills activeSkillSet="1"><SkillSet id="1">{skills}</SkillSet></Skills></PathOfBuilding2>"#
-        )
-    };
     const WOLF_COMPANION: &str = "Metadata/Monsters/Wolves/WolfCompanionPlayerSummoned";
 
     // Finding #1a: `Arc + Wind Dancer + Vitality II` — removing Vitality II clears both
@@ -11588,22 +11518,13 @@ fn multi_active_sibling_buff_removal_wolfpack_fallback_and_stale_group_supports(
     approx(r_red_rm.metrics[&MaxLife], 1000.);
     approx(r_red_rm.metrics[&LifeRegen], 0.);
 
-    let clear_arc_wind = BuildPatch::SetSkillGroup {
-        skill_level: level_20("ArcPlayer"),
-        skill_parent: None,
-        trigger_group: None,
-        skill_quality: 0,
-        skill_corrupted: false,
-        skill_detached_from_meta: false,
-        skill_set_index: 0,
-        linked_supports: vec![],
-        linked_support_levels: vec![],
-        linked_group_actives: vec!["ArcPlayer".into(), "WindDancerPlayer".into()],
-        linked_group_active_gems: vec![],
-        edit_active_group: true,
-        active_minion: None,
-        has_squire: false,
-    };
+    let clear_arc_wind = group_patch(
+        level_20("ArcPlayer"),
+        &[],
+        &["ArcPlayer", "WindDancerPlayer"],
+        true,
+        None,
+    );
     let mut sess_awv_set = imp.session(b_awv_red.clone());
     sess_awv_set.apply_patch(&clear_arc_wind);
     assert_eq!(sess_awv_set.build().socketed_supports.len(), 9);
@@ -11621,22 +11542,7 @@ fn multi_active_sibling_buff_removal_wolfpack_fallback_and_stale_group_supports(
     // Switching to a different skill group (`SparkPlayer`) via `SetSkillGroup` (`edit_active_group: false`)
     // preserves `socketed_supports` (both groups remain socketed in gear -> MaxLife stays 1100).
     let mut sess_awv_switch = imp.session(b_awv_red);
-    sess_awv_switch.apply_patch(&BuildPatch::SetSkillGroup {
-        skill_level: level_20("SparkPlayer"),
-        skill_parent: None,
-        trigger_group: None,
-        skill_quality: 0,
-        skill_corrupted: false,
-        skill_detached_from_meta: false,
-        skill_set_index: 0,
-        linked_supports: vec![],
-        linked_support_levels: vec![],
-        linked_group_actives: vec![],
-        linked_group_active_gems: vec![],
-        edit_active_group: false,
-        active_minion: None,
-        has_squire: false,
-    });
+    sess_awv_switch.apply_patch(&switch_to("SparkPlayer"));
     assert_eq!(sess_awv_switch.build().socketed_supports.len(), 10);
     let r_red_switch = checked(sess_awv_switch.eval(&[MaxLife, LifeRegen]));
     approx(r_red_switch.metrics[&MaxLife], 1100.);
@@ -11660,22 +11566,13 @@ fn multi_active_sibling_buff_removal_wolfpack_fallback_and_stale_group_supports(
         checked(sess_two_arcs.eval(&[MaxLife])).metrics[&MaxLife],
         1100.,
     );
-    sess_two_arcs.apply_patch(&BuildPatch::SetSkillGroup {
-        skill_level: ("ArcPlayer".into(), 15),
-        skill_parent: None,
-        trigger_group: None,
-        skill_quality: 0,
-        skill_corrupted: false,
-        skill_detached_from_meta: false,
-        skill_set_index: 0,
-        linked_supports: vec![],
-        linked_support_levels: vec![],
-        linked_group_actives: vec![],
-        linked_group_active_gems: vec![],
-        edit_active_group: false,
-        active_minion: None,
-        has_squire: false,
-    });
+    sess_two_arcs.apply_patch(&group_patch(
+        ("ArcPlayer".into(), 15),
+        &[],
+        &[],
+        false,
+        None,
+    ));
     assert_eq!(sess_two_arcs.build().socketed_supports.len(), 10);
     approx(
         checked(sess_two_arcs.eval(&[MaxLife])).metrics[&MaxLife],
@@ -12013,27 +11910,11 @@ fn granted_child_supports_resolve_when_parent_skill_is_selected_and_fail_closed_
         .push((SlotKind::WeaponOff, shield_id.clone()));
     link_main_support(&mut sw_base, "SupportSkitteringStonePlayerTwo");
     let r_sw_base = imp.eval(sw_base.clone(), &[CombinedDps]);
-    assert!(
-        !r_sw_base
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "inapplicable_support"),
-        "{:?}",
-        r_sw_base.coverage_gate.unsupported
-    );
+    common::assert_no_reason(&r_sw_base, "inapplicable_support");
     let mut sw_child = sw_base.clone();
     link_main_support(&mut sw_child, "SupportMinionInstabilityPlayer");
     let r_sw_child = imp.eval(sw_child.clone(), &[CombinedDps]);
-    assert!(
-        !r_sw_child
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "inapplicable_support"),
-        "{:?}",
-        r_sw_child.coverage_gate.unsupported
-    );
+    common::assert_no_reason(&r_sw_child, "inapplicable_support");
     approx(
         r_sw_child.metrics[&CombinedDps],
         r_sw_base.metrics[&CombinedDps],
@@ -12071,15 +11952,7 @@ fn granted_child_supports_resolve_when_parent_skill_is_selected_and_fail_closed_
         ),
     });
     let r_sw_pack_sup = imp.eval(sw_pack_sup, &[CombinedDps]);
-    assert!(
-        !r_sw_pack_sup
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "inapplicable_support"),
-        "{:?}",
-        r_sw_pack_sup.coverage_gate.unsupported
-    );
+    common::assert_no_reason(&r_sw_pack_sup, "inapplicable_support");
     approx(
         r_sw_pack_sup.metrics[&CombinedDps],
         r_sw_base.metrics[&CombinedDps],
@@ -12145,7 +12018,7 @@ fn granted_child_supports_resolve_when_parent_skill_is_selected_and_fail_closed_
     //      and SupportParryArmourBreakPlayer on ShieldBlockPlayer (Tower Shield Raise Shield)
     //      MUST still fail closed with `inapplicable_support`.
     let mut qs_inapp_grant = skill("MeleeQuarterstaffPlayer", 20);
-    qs_inapp_grant.weapons.push(main_hand(100., 1.5, 0.05));
+    qs_inapp_grant.weapons = vec![main_hand(100., 1.5, 0.05)];
     link_main_support(&mut qs_inapp_grant, "SupportSkitteringStonePlayerTwo");
     link_main_support(&mut qs_inapp_grant, "SupportMinionInstabilityPlayer");
     let r_qs_grant = imp.eval(qs_inapp_grant, &[CombinedDps]);
@@ -12182,7 +12055,7 @@ fn granted_child_supports_resolve_when_parent_skill_is_selected_and_fail_closed_
             bad.equipped_bases
                 .push((SlotKind::WeaponOff, shield_id.clone()));
         } else {
-            bad.weapons.push(main_hand(100., 1.5, 0.05));
+            bad.weapons = vec![main_hand(100., 1.5, 0.05)];
         }
         link_main_support(&mut bad, sup_id);
         assert_reason(&imp.eval(bad, &[CombinedDps]), "inapplicable_support");
@@ -12199,11 +12072,7 @@ fn singular_gem_socket_names_are_stripped_while_unknown_runes_and_unverified_lin
     //    and zero socketed runes.
     let wand_raw = "Rarity: RARE\nRapture Branch\nBone Wand\nSockets: S\nRune: Bone Blast\nLevelReq: 0\nImplicits: 2\nGrants Skill: Level 18 Bone Blast\nGrants Skill: Level 18 Elemental Discharge\n+25% to Cold Resistance";
     let wand_imp = imp.gear_import(&[("Weapon 1", wand_raw)]);
-    assert!(
-        wand_imp.build.import_unsupported.is_empty(),
-        "{:?}",
-        wand_imp.build.import_unsupported
-    );
+    common::assert_clean_import(&wand_imp.build);
     assert!(
         wand_imp
             .build
@@ -12237,11 +12106,7 @@ fn singular_gem_socket_names_are_stripped_while_unknown_runes_and_unverified_lin
     //    emits zero packets and zero `provenance.augments` at import time, and evaluates cleanly.
     let bare_wand_raw = "Rarity: NORMAL\nBone Wand\nSockets: S\nRune: Bone Blast\nImplicits: 1\nGrants Skill: Level 18 Bone Blast";
     let bare_wand_imp = imp.gear_import(&[("Weapon 1", bare_wand_raw)]);
-    assert!(
-        bare_wand_imp.build.import_unsupported.is_empty(),
-        "{:?}",
-        bare_wand_imp.build.import_unsupported
-    );
+    common::assert_clean_import(&bare_wand_imp.build);
     assert!(
         bare_wand_imp
             .build
@@ -12270,11 +12135,7 @@ fn singular_gem_socket_names_are_stripped_while_unknown_runes_and_unverified_lin
     //    and Shaman `Bonded` applies cleanly (+32 Life/Mana).
     let mixed_raw = "Rarity: RARE\nTest\nGold Gloves\nSockets: S S\nRune: Bone Blast\nRune: Perfect Body Rune\nImplicits: 1\n{enchant}{rune}+90 to maximum Life\n60% increased effect of Socketed Augment Items";
     let mixed_imp = imp.gear_import(&[("Gloves", mixed_raw)]);
-    assert!(
-        mixed_imp.build.import_unsupported.is_empty(),
-        "{:?}",
-        mixed_imp.build.import_unsupported
-    );
+    common::assert_clean_import(&mixed_imp.build);
     let mut mixed = mixed_imp.build;
     add_stat(
         &mut mixed,
@@ -12305,79 +12166,30 @@ fn singular_gem_socket_names_are_stripped_while_unknown_runes_and_unverified_lin
     //    configurations all fail closed with `unverified_socket_grants`.
     let mut direct_aug = pobr_core::Augments::default();
     direct_aug.names = vec!["Bone Blast".into()];
-    let direct_clean = BuildSpec {
-        equipped_bases: vec![(SlotKind::WeaponMain, BONE_WAND.into())],
-        skip_base_implicits: true,
-        packets: vec![
-            SourcePacket {
-                domain: SourceDomain::Clipboard {
-                    locale: pobr_core::LocaleCode::En,
-                    slot: SlotKind::WeaponMain,
-                },
-                provenance: pobr_core::Provenance {
-                    entity_id: BONE_WAND.into(),
-                    augments: Some(Box::new(direct_aug.clone())),
-                    ..Default::default()
-                },
-                ..item_pkt(
-                    "ui_slot:weapon1",
-                    SlotKind::WeaponMain,
-                    &[("base_cold_damage_resistance_%", 15., false)],
-                )
-            },
-            passive_pkt(
-                "shaman",
-                &[("ascendancy_shaman_gain_additional_socketable_mods", 1.)],
-            ),
-        ],
-        ..Default::default()
+    let wand = SlotKind::WeaponMain;
+    let cold = [("base_cold_damage_resistance_%", 15., false)];
+    let direct = |stats: &[(&str, f64, bool)], runes: &[(&str, f64, bool)]| {
+        common::socketed_item(
+            "ui_slot:weapon1",
+            wand,
+            BONE_WAND,
+            direct_aug.clone(),
+            stats,
+            runes,
+        )
     };
-    let r_direct = checked(imp.eval(direct_clean, &[ColdRes]));
-    approx(r_direct.metrics[&ColdRes], 15.);
+    let mut clean = direct(&cold, &[]);
+    add_stat(
+        &mut clean,
+        "shaman",
+        "ascendancy_shaman_gain_additional_socketable_mods",
+        1.,
+    );
+    assert_pack(clean, [(ColdRes, 15.)]);
 
-    for owner_slots in [
-        &[("local_socketed_items_effect_+%", 60., true)][..],
-        &[("base_cold_damage_resistance_%", 15., false)][..],
-    ] {
-        let direct_unverified = BuildSpec {
-            equipped_bases: vec![(SlotKind::WeaponMain, BONE_WAND.into())],
-            skip_base_implicits: true,
-            packets: vec![
-                SourcePacket {
-                    domain: SourceDomain::Clipboard {
-                        locale: pobr_core::LocaleCode::En,
-                        slot: SlotKind::WeaponMain,
-                    },
-                    provenance: pobr_core::Provenance {
-                        entity_id: BONE_WAND.into(),
-                        augments: Some(Box::new(direct_aug.clone())),
-                        ..Default::default()
-                    },
-                    ..item_pkt("ui_slot:weapon1", SlotKind::WeaponMain, owner_slots)
-                },
-                SourcePacket {
-                    domain: SourceDomain::Clipboard {
-                        locale: pobr_core::LocaleCode::En,
-                        slot: SlotKind::WeaponMain,
-                    },
-                    provenance: pobr_core::Provenance {
-                        entity_id: BONE_WAND.into(),
-                        mod_tags: Some("".into()),
-                        ..Default::default()
-                    },
-                    ..item_pkt(
-                        "ui_slot:weapon1_rune",
-                        SlotKind::WeaponMain,
-                        &[("base_maximum_life", 90., false)],
-                    )
-                },
-            ],
-            ..Default::default()
-        };
-        assert_reason(
-            &imp.eval(direct_unverified, &[MaxLife]),
-            "unverified_socket_grants",
-        );
+    for stats in [[("local_socketed_items_effect_+%", 60., true)], cold] {
+        let b = direct(&stats, &[("base_maximum_life", 90., false)]);
+        assert_reason(&imp.eval(b, &[MaxLife]), "unverified_socket_grants");
     }
 
     // Direct `BuildSpec` with pre-set `effects` or `Darkness Enthroned` pre-set `as_if`
@@ -12399,25 +12211,15 @@ fn singular_gem_socket_names_are_stripped_while_unknown_runes_and_unverified_lin
             r#"{"names":["Bone Blast"],"as_if":"helmet"}"#,
         ),
     ] {
-        let preset_aug: pobr_core::Augments = serde_json::from_str(aug_json).unwrap();
-        let preset_build = BuildSpec {
-            equipped_bases: vec![(slot, base_id.into())],
-            skip_base_implicits: true,
-            packets: vec![SourcePacket {
-                domain: SourceDomain::Clipboard {
-                    locale: pobr_core::LocaleCode::En,
-                    slot,
-                },
-                provenance: pobr_core::Provenance {
-                    entity_id: base_id.into(),
-                    unique,
-                    augments: Some(Box::new(preset_aug)),
-                    ..Default::default()
-                },
-                ..item_pkt(id, slot, &[("base_cold_damage_resistance_%", 15., false)])
-            }],
-            ..Default::default()
-        };
+        let mut preset_build = common::socketed_item(
+            id,
+            slot,
+            base_id,
+            serde_json::from_str(aug_json).unwrap(),
+            &cold,
+            &[],
+        );
+        preset_build.packets[0].provenance.unique = unique;
         assert_reason(
             &imp.eval(preset_build, &[ColdRes]),
             "unverified_socket_grants",
@@ -12467,33 +12269,26 @@ fn singular_gem_socket_names_are_stripped_while_unknown_runes_and_unverified_lin
                 .all(|p| p.provenance.augments.is_none()),
             "skill-gem-only item must not attach provenance.augments"
         );
-        let r_plain = imp.eval(bad_bonded_imp.build.clone(), &[MaxLife]);
-        assert!(!r_plain.complete);
-        assert_reason(&r_plain, "unverified_socket_grants");
-        assert_reason(&r_plain, "unmatched_item_line");
-        approx(r_plain.metrics[&MaxLife], base_life);
-        let mut with_shaman = bad_bonded_imp.build;
+        let plain = bad_bonded_imp.build;
+        let mut shaman = plain.clone();
         add_stat(
-            &mut with_shaman,
+            &mut shaman,
             "shaman",
             "ascendancy_shaman_gain_additional_socketable_mods",
             1.,
         );
-        let r_shaman = imp.eval(with_shaman, &[MaxLife]);
-        assert!(!r_shaman.complete);
-        assert_reason(&r_shaman, "unverified_socket_grants");
-        assert_reason(&r_shaman, "unmatched_item_line");
-        approx(r_shaman.metrics[&MaxLife], base_life);
+        for build in [plain, shaman] {
+            let r = imp.eval(build, &[MaxLife]);
+            assert_reason(&r, "unverified_socket_grants");
+            assert_reason(&r, "unmatched_item_line");
+            approx(r.metrics[&MaxLife], base_life);
+        }
     }
 
     // `" per Socket filled"` must count only real filled augment sockets, ignoring stripped skill gems.
     let per_socket_gem_only = "Rarity: RARE\nSocket Scale Wand\nBone Wand\nSockets: S\nRune: Bone Blast\nImplicits: 0\n+30 to maximum Life per Socket filled";
     let per_socket_gem_imp = imp.gear_import(&[("Weapon 1", per_socket_gem_only)]);
-    assert!(
-        per_socket_gem_imp.build.import_unsupported.is_empty(),
-        "{:?}",
-        per_socket_gem_imp.build.import_unsupported
-    );
+    common::assert_clean_import(&per_socket_gem_imp.build);
     assert!(
         stat_sources(&per_socket_gem_imp.build, "base_maximum_life")
             .next()
@@ -12504,11 +12299,7 @@ fn singular_gem_socket_names_are_stripped_while_unknown_runes_and_unverified_lin
 
     let per_socket_mixed = "Rarity: RARE\nSocket Scale Wand\nBone Wand\nSockets: S S\nRune: Bone Blast\nRune: Iron Rune\nImplicits: 1\n{enchant}{rune}40% increased Spell Damage\n+30 to maximum Life per Socket filled";
     let per_socket_mixed_imp = imp.gear_import(&[("Weapon 1", per_socket_mixed)]);
-    assert!(
-        per_socket_mixed_imp.build.import_unsupported.is_empty(),
-        "{:?}",
-        per_socket_mixed_imp.build.import_unsupported
-    );
+    common::assert_clean_import(&per_socket_mixed_imp.build);
     // Retain the native roll until the resolver has verified the socket owner.
     let mixed_socket_life: Vec<_> = stat_sources(
         &per_socket_mixed_imp.build,
@@ -12544,28 +12335,16 @@ fn singular_gem_socket_names_are_stripped_while_unknown_runes_and_unverified_lin
 #[test]
 fn crafted_zero_tag_affixes_disambiguate_affinity_while_raw_and_custom_stay_fail_closed() {
     let imp = imports();
+    let ring_raw =
+        "Rarity: RARE\nLife Ring\nIron Ring\nImplicits: 0\n{tags:life}{prefix}+50 to maximum Life";
     let eval_life_affinity = |boots_raw: &str| {
-        let ring_raw = "Rarity: RARE\nLife Ring\nIron Ring\nImplicits: 0\n{tags:life}{prefix}+50 to maximum Life";
         let mut b = imp.gear(&[("Boots", boots_raw), ("Ring 1", ring_raw)]);
-        b.packets.push(SourcePacket {
-            instance_id: SourceInstanceId("conquerors_demand".into()),
-            domain: SourceDomain::Item {
-                slot: SlotKind::Jewel,
-                is_local_section: false,
-            },
-            slots: vec![pobr_core::StatSlot {
-                stat_id: "unique_jewel_conquerors_demand_greater_affinity_selection".into(),
-                value: 7.,
-                is_local: false,
-            }],
-            provenance: Default::default(),
-        });
+        b.packets
+            .push(common::affinity_jewel("conquerors_demand", 7.));
         imp.eval(b, &[MaxLife])
     };
-    let baseline = {
-        let ring_raw = "Rarity: RARE\nLife Ring\nIron Ring\nImplicits: 0\n{tags:life}{prefix}+50 to maximum Life";
-        checked(imp.eval(imp.gear(&[("Ring 1", ring_raw)]), &[MaxLife])).metrics[&MaxLife]
-    };
+    let baseline =
+        checked(imp.eval(imp.gear(&[("Ring 1", ring_raw)]), &[MaxLife])).metrics[&MaxLife];
 
     // 1. BD#7: `Crafted: true` Vaal Greaves with zero-tag `LocalArmourAndStunThreshold5`
     //    (`{prefix}(33-38)% increased Armour` without `{tags:...}`) resolves cleanly to 1 Life
@@ -12599,19 +12378,8 @@ Implicits: 0
     //    whenever `zero_tag_affix` is NOT proven (raw clipboard, `{custom}`, or `{implicit}`).
     let eval_armour_affinity = |boots_raw: &str| {
         let mut b = imp.gear(&[("Boots", boots_raw)]);
-        b.packets.push(SourcePacket {
-            instance_id: SourceInstanceId("conquerors_demand".into()),
-            domain: SourceDomain::Item {
-                slot: SlotKind::Jewel,
-                is_local_section: false,
-            },
-            slots: vec![pobr_core::StatSlot {
-                stat_id: "unique_jewel_conquerors_demand_greater_affinity_selection".into(),
-                value: 9.,
-                is_local: false,
-            }],
-            provenance: Default::default(),
-        });
+        b.packets
+            .push(common::affinity_jewel("conquerors_demand", 9.));
         imp.eval(b, &[Armour])
     };
     let standalone_armour =
@@ -12665,17 +12433,6 @@ Implicits: 1
 fn wave3a1_multi_active_semantic_routing_and_support_granted_children() {
     let imp = imports();
     let spark = gem_xml("SparkPlayer", 20);
-    let xml_main = |main_group: usize, groups: &[(u8, &str)]| -> String {
-        let skills: String = groups
-            .iter()
-            .map(|(main, gems)| {
-                format!(r#"<Skill enabled="true" mainActiveSkill="{main}">{gems}</Skill>"#)
-            })
-            .collect();
-        format!(
-            r#"<PathOfBuilding2><Build level="90" className="Witch" mainSocketGroup="{main_group}"/><Skills activeSkillSet="1"><SkillSet id="1">{skills}</SkillSet></Skills></PathOfBuilding2>"#
-        )
-    };
 
     // 1. Multi-active Blasphemy + non-slowing curse + Temporal Chains + Slow Potency (BDs #52, #77, #78):
     //    Slow Potency routes exclusively to TemporalChainsPlayer, scaling slow_magnitude_pct by 1.15x.
@@ -12847,17 +12604,8 @@ fn wave3a1_multi_active_semantic_routing_and_support_granted_children() {
 fn wave3a1_banner_refractive_plating_max_tier_deduplication() {
     let imp = imports();
     let spark = gem_xml("SparkPlayer", 20);
-    let xml_main = |main_group: usize, groups: &[(u8, &str)]| -> String {
-        let skills: String = groups
-            .iter()
-            .map(|(main, gems)| {
-                format!(r#"<Skill enabled="true" mainActiveSkill="{main}">{gems}</Skill>"#)
-            })
-            .collect();
-        format!(
-            r#"<PathOfBuilding2><Build level="90" className="Mercenary" mainSocketGroup="{main_group}"/><Skills activeSkillSet="1"><SkillSet id="1">{skills}</SkillSet></Skills></PathOfBuilding2>"#
-        )
-    };
+    let xml_main =
+        |main, groups: &[(u8, &str)]| group_xml(r#"className="Mercenary""#, main, groups);
 
     let prep_defence = |mut b: BuildSpec, armour: f64, planted: bool| -> BuildSpec {
         b.base_life = 1000.;
@@ -13238,17 +12986,6 @@ fn wave3a1_banner_refractive_plating_max_tier_deduplication() {
 #[test]
 fn wave3_polish_grant_closure_host_matching_and_session_init() {
     let imp = imports();
-    let xml_main = |main_group: usize, groups: &[(u8, &str)]| -> String {
-        let skills: String = groups
-            .iter()
-            .map(|(main, gems)| {
-                format!(r#"<Skill enabled="true" mainActiveSkill="{main}">{gems}</Skill>"#)
-            })
-            .collect();
-        format!(
-            r#"<PathOfBuilding2><Build level="90" className="Witch" mainSocketGroup="{main_group}"/><Skills activeSkillSet="1"><SkillSet id="1">{skills}</SkillSet></Skills></PathOfBuilding2>"#
-        )
-    };
 
     // 1. Fixed-point grant closure in `GroupRpn`: native grant `ConvalescencePlayer ->
     //    ConvalescenceActivePlayer` claims `SupportSoulbreakerPlayer`, which grants
@@ -13267,7 +13004,6 @@ fn wave3_polish_grant_closure_host_matching_and_session_init() {
         b_fb_conv.active_buff_supports
     );
     let r_fb_conv = imp.eval(b_fb_conv, &[CombinedDps]);
-    assert!(!r_fb_conv.complete);
     assert_reason(&r_fb_conv, "unmodeled_buff_support");
 
     // 2. `route_grant` expands native grants (`ConvalescencePlayer`, `ScapegoatPlayer`,
@@ -13294,15 +13030,7 @@ fn wave3_polish_grant_closure_host_matching_and_session_init() {
         assert_eq!(b_grant.skill_parent.as_deref(), Some(owner));
         assert_eq!(b_grant.skill_level, Some((granted.into(), 20)));
         let r_grant = imp.eval(b_grant, &[CombinedDps]);
-        assert!(
-            !r_grant
-                .coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.reason == "invalid_skill_grant"),
-            "{owner} + {support} -> {granted} must not report invalid_skill_grant: {:?}",
-            r_grant.coverage_gate.unsupported
-        );
+        common::assert_no_reason(&r_grant, "invalid_skill_grant");
     }
 
     // 3. 2-hop grant closure: `ShockwaveTotemPlayer -> SupportTotemicAegisPlayer ->
@@ -13314,15 +13042,7 @@ fn wave3_polish_grant_closure_host_matching_and_session_init() {
     link_main_support(&mut b_2hop, "SupportSkitteringStonePlayer");
     link_main_support(&mut b_2hop, "SupportMinionInstabilityPlayer");
     let r_2hop = imp.eval(b_2hop, &[CombinedDps]);
-    assert!(
-        !r_2hop
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "inapplicable_support"),
-        "2-hop grant chain must claim SupportMinionInstabilityPlayer cleanly: {:?}",
-        r_2hop.coverage_gate.unsupported
-    );
+    common::assert_no_reason(&r_2hop, "inapplicable_support");
 
     // 4a. Multi-active non-first grant host: `[BlasphemyPlayer (Lv14), DespairPlayer (Lv20),
     //     SupportDoedresUndoingPlayer, SupportVitalityPlayer]` selecting `ChaosFrogExplosionPlayer`
@@ -13493,22 +13213,7 @@ fn wave3_polish_grant_closure_host_matching_and_session_init() {
         r_mt_before.buff_stats["ManaTempestPlayer"]["overflowing_chalice_duration_seconds"],
         1.35,
     );
-    sess_mt.apply_patch(&BuildPatch::SetSkillGroup {
-        skill_level: level_20("SparkPlayer"),
-        skill_parent: None,
-        trigger_group: None,
-        skill_quality: 0,
-        skill_corrupted: false,
-        skill_detached_from_meta: false,
-        skill_set_index: 0,
-        linked_supports: Vec::new(),
-        linked_support_levels: Vec::new(),
-        linked_group_actives: Vec::new(),
-        linked_group_active_gems: Vec::new(),
-        edit_active_group: false,
-        active_minion: None,
-        has_squire: false,
-    });
+    sess_mt.apply_patch(&switch_to("SparkPlayer"));
     let r_mt_after = checked(sess_mt.eval(&[CombinedDps]));
     approx(
         r_mt_after.buff_stats["ManaTempestPlayer"]["duration_mult"],
@@ -13533,22 +13238,10 @@ fn wave3_polish_grant_closure_host_matching_and_session_init() {
         Some(("TriggeredBoneShrapnelPlayer".into(), 10))
     );
     let r_xml_bone = imp.eval(b_xml_bone.clone(), &[CombinedDps]);
-    assert!(
-        !r_xml_bone
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "invalid_skill_grant"),
-        "WolfPackPlayer + SupportBoneShrapnelPlayer must not fail grant validation: {:?}",
-        r_xml_bone.coverage_gate.unsupported
-    );
-    assert!(
-        r_xml_bone
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.instance_id.0 == "active_skill:TriggeredBoneShrapnelPlayer:10")
-    );
+    common::assert_no_reason(&r_xml_bone, "invalid_skill_grant");
+    assert_rejected(&r_xml_bone, |u| {
+        u.instance_id.0 == "active_skill:TriggeredBoneShrapnelPlayer:10"
+    });
 
     // Web-shaped `BuildSpec` with wrong placeholder host (`ArcPlayer` Lv20) + `linked_group_active_gems`.
     let mut b_web_bone = b_xml_bone.clone();
@@ -13761,15 +13454,11 @@ fn passive_grant_stub_preserves_links_selection_and_full_dps() {
         "conflicting_duplicate_buff",
         "CulturalBannerVaalPlayer",
     );
-    assert!(
-        rep_passive_conflict.coverage_gate.unsupported.iter().any(|u| {
-            u.reason == "conflicting_duplicate_buff"
-                && u.instance_id.0
-                    == "duplicate_buff:CulturalBannerVaalPlayer:#2[socket lv=20 q=0 sup=ProlongedDurationSupportPlayerTwo] vs #3[Tree:36189 lv=18 q=0 sup=none]"
-        }),
-        "unexpected duplicate diagnostic: {:?}",
-        rep_passive_conflict.coverage_gate.unsupported
-    );
+    assert_rejected(&rep_passive_conflict, |u| {
+        u.reason == "conflicting_duplicate_buff"
+            && u.instance_id.0
+                == "duplicate_buff:CulturalBannerVaalPlayer:#2[socket lv=20 q=0 sup=ProlongedDurationSupportPlayerTwo] vs #3[Tree:36189 lv=18 q=0 sup=none]"
+    });
 }
 
 #[test]
@@ -13907,16 +13596,12 @@ fn duplicate_buffs_preserve_conflict_sources_across_weapon_sets_and_export() {
         r#"<Gem skillId="SupportMagnifiedAreaPlayerTwo" level="1"/>"#,
     )));
     let rep_dual = sess_dual.eval(&[CombinedDps]);
-    assert!(
-        rep_dual.coverage_gate.unsupported.iter().any(|u| {
-            u.reason == "conflicting_duplicate_buff"
-                && u.stat_id == "BloodHarvestReservationPlayer"
-                && u.instance_id.0
-                    == "duplicate_buff:BloodHarvestReservationPlayer:#2[Weapon 1(Item:7:Sable Edge, Covetous Blade) lv=19 q=0 sup=ProlongedDurationSupportPlayerTwo] vs #3[Weapon 2(Item:11:Sable Edge, Covetous Blade) lv=18 q=0 sup=SupportMagnifiedAreaPlayerTwo]"
-        }),
-        "unexpected dual-weapon conflict diagnostic: {:?}",
-        rep_dual.coverage_gate.unsupported
-    );
+    assert_rejected(&rep_dual, |u| {
+        u.reason == "conflicting_duplicate_buff"
+            && u.stat_id == "BloodHarvestReservationPlayer"
+            && u.instance_id.0
+                == "duplicate_buff:BloodHarvestReservationPlayer:#2[Weapon 1(Item:7:Sable Edge, Covetous Blade) lv=19 q=0 sup=ProlongedDurationSupportPlayerTwo] vs #3[Weapon 2(Item:11:Sable Edge, Covetous Blade) lv=18 q=0 sup=SupportMagnifiedAreaPlayerTwo]"
+    });
     // `RemoveBuff` clears the group duplicate-buff diagnostic for that buff.
     sess_dual.apply_patch(&BuildPatch::RemoveBuff {
         id: "BloodHarvestReservationPlayer".into(),
@@ -14291,7 +13976,7 @@ fn pob2_omitted_defaults_and_wrapper_skill_alignment() {
         "expected item-granted DespairPlayer to stay active: {:?}",
         selected_curse.active_buffs
     );
-    assert!(selected_curse.import_unsupported.is_empty());
+    common::assert_clean_import(&selected_curse);
 
     //    (b) Same-group multi-gem `Item:` group (lv14 dominated + lv20 conflicting) alongside a
     //        socketed lv18 copy MUST still emit `conflicting_duplicate_buff`.

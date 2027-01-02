@@ -122,6 +122,14 @@ pub(crate) const POWER_EVENTS: &[(&str, G)] = &[
     ("chaos_hit", G::ChaosHit),
 ];
 
+/// Only on-hit chances with a minion report field count as executed.
+pub(crate) const MINION_HIT_CHANCES: &[(TM, &str)] = &[
+    (TM::WITHER, "minion_wither_on_hit_pct"),
+    (TM::MAIM, "minion_maim_on_hit_pct"),
+    (TM::BLIND, "minion_blind_on_hit_pct"),
+    (TM::KNOCKBACK, "minion_knockback_on_hit_pct"),
+];
+
 // A single definition drives both binding and per-recipient projections.
 pub(crate) type PresenceGrant = Field<'static, &'static str>;
 

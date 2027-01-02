@@ -490,33 +490,34 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
     }
 }
 
-#[test]
-fn prior_hit_history_never_becomes_guard_or_armour_on_the_current_hit() {
-    use pobr_core::ScenarioVar as V;
-    let id = "BarkskinPlayer";
+fn barkskin_with_armour() -> BuildSpec {
     let mut b = BuildSpec {
         base_armour: 100.,
         base_es: 1000.,
         skip_base_implicits: true,
-        allocated_passives: vec![60095],
-        active_buffs: vec![common::level_20(id)],
+        active_buffs: vec![common::level_20("BarkskinPlayer")],
         ..passive_build("armour", &[("global_armour_evasion_energy_shield_+%", 50.)])
     };
     equip_armour(&mut b, SlotKind::Armour, BODY_ARMOUR, [400., 0., 0., 0.]);
+    b
+}
+
+#[test]
+fn prior_hit_history_never_becomes_guard_or_armour_on_the_current_hit() {
+    let id = "BarkskinPlayer";
+    let mut b = barkskin_with_armour();
+    b.allocated_passives.push(60095);
     link_buff(&mut b, id, "ProlongedDurationSupportPlayerTwo");
     set_physical_hit(&mut b, 600.);
-    let run = |b: &BuildSpec| pack_eval(b.clone(), &[Armour, GuardPool]);
-    let before = checked(run(&b));
-    approx(before.metrics[&Armour], 750.);
-    approx(before.metrics[&GuardPool], 0.);
+    let before = common::assert_pack(b.clone(), [(Armour, 750.), (GuardPool, 0.)]);
     approx(before.buff_stats[id]["duration_seconds"], 8.1);
     approx(before.buff_stats[id]["barkskin_armour_cap"], 400.);
     approx(before.buff_stats[id]["barkskin_armour_gained"], 0.);
     // Neither current missing ES nor having blocked recently proves a previous loss amount.
     activate(&mut b, ConditionKey::BlockedRecently);
-    set_var(&mut b, V::MissingEnergyShieldPct, 50.);
+    set_var(&mut b, pobr_core::ScenarioVar::MissingEnergyShieldPct, 50.);
     b.active_buff_qualities.push(common::level_20(id));
-    let after = checked(run(&b));
+    let after = checked(pack_eval(b, &[Armour, GuardPool]));
     assert_eq!(after.metrics, before.metrics);
     approx(after.buff_stats[id]["barkskin_armour_gained"], 0.);
 }
@@ -2491,7 +2492,6 @@ fn on_use_resource_loss_and_eternal_life_suppression_isolate_pools() {
     // Give the skill an upfront mana cost so Blood Magic converts it to life cost.
     amb_el.skill_level = Some(("ArcPlayer".into(), 20));
     let r_amb_el = pack_eval(amb_el, &[MainHandAvgHit, CombinedDps]);
-    assert!(!r_amb_el.complete);
     common::assert_reason(&r_amb_el, "inhibited_life_cost");
     assert!(!r_amb_el.skill_use.contains_key("ambrosia_charges_consumed"));
     assert!(
@@ -2886,7 +2886,6 @@ fn low_es_and_not_on_low_es_defences_are_mutually_exclusive_across_inputs() {
     per_missing_es.base_es = 1000.;
     activate(&mut per_missing_es, ConditionKey::OnLowEs);
     let r_per_ambig = eval_build(per_missing_es.clone(), &[PhysMaxHit, EsRechargeRateMult]);
-    assert!(!r_per_ambig.complete);
     assert_only_reason(
         &r_per_ambig,
         "missing_scenario_input:missing_energy_shield_pct",
@@ -4547,44 +4546,27 @@ fn wave3_barkskin_armour_from_es_lost() {
 
     let pack = load_pack();
 
-    // BarkskinPlayer (Lv20 = 62%, Q20 = 77%): base Armour capped at equipped_armour.
     let bark = "BarkskinPlayer";
-    let mut b = BuildSpec {
-        base_armour: 100.,
-        base_es: 1000.,
-        skip_base_implicits: true,
-        active_buffs: vec![common::level_20(bark)],
-        ..passive_build("armour", &[("global_armour_evasion_energy_shield_+%", 50.)])
-    };
-    equip_armour(&mut b, SlotKind::Armour, BODY_ARMOUR, [400., 0., 0., 0.]);
-    let r0 = checked(eval_pack(&pack, b.clone(), &[Armour]));
-    assert!(r0.relevant_vars.contains(&V::EsLostToHitsRecently));
-    approx(r0.metrics[&Armour], 750.);
-    approx(r0.buff_stats[bark]["barkskin_armour_cap"], 400.);
-    approx(r0.buff_stats[bark]["barkskin_armour_gained"], 0.);
-    approx(r0.buff_stats[bark]["duration_seconds"], 6.);
-
-    // Uncapped gain: 500 * 62% = 310 -> (100 + 400 + 310) * 1.5 = 1215.
-    let mut b_mid = b.clone();
-    set_var(&mut b_mid, V::EsLostToHitsRecently, 500.);
-    let r_mid = checked(eval_pack(&pack, b_mid, &[Armour]));
-    approx(r_mid.buff_stats[bark]["barkskin_armour_gained"], 310.);
-    approx(r_mid.metrics[&Armour], 1215.);
-
-    // Capped at equipped_armour = 400: 1000 * 62% = 620 -> min(620, 400) = 400 -> (500 + 400) * 1.5 = 1350.
-    let mut b_cap = b.clone();
-    set_var(&mut b_cap, V::EsLostToHitsRecently, 1000.);
-    let r_cap = checked(eval_pack(&pack, b_cap, &[Armour]));
-    approx(r_cap.buff_stats[bark]["barkskin_armour_gained"], 400.);
-    approx(r_cap.metrics[&Armour], 1350.);
-
-    // Q20 adds +15% (62% -> 77%): 400 * 77% = 308 -> (500 + 308) * 1.5 = 1212.
-    let mut b_q20 = b;
-    b_q20.active_buff_qualities.push(common::level_20(bark));
-    set_var(&mut b_q20, V::EsLostToHitsRecently, 400.);
-    let r_q20 = checked(eval_pack(&pack, b_q20, &[Armour]));
-    approx(r_q20.buff_stats[bark]["barkskin_armour_gained"], 308.);
-    approx(r_q20.metrics[&Armour], 1212.);
+    // 62% of recent ES loss at level 20, 77% at quality 20, capped before global armour.
+    for (loss, quality, gain, armour) in [
+        (None, false, 0., 750.),
+        (Some(500.), false, 310., 1215.),
+        (Some(1000.), false, 400., 1350.),
+        (Some(400.), true, 308., 1212.),
+    ] {
+        let mut b = barkskin_with_armour();
+        if quality {
+            b.active_buff_qualities.push(common::level_20(bark));
+        }
+        if let Some(value) = loss {
+            set_var(&mut b, V::EsLostToHitsRecently, value);
+        }
+        let r = common::assert_pack(b, [(Armour, armour)]);
+        assert!(r.relevant_vars.contains(&V::EsLostToHitsRecently));
+        approx(r.buff_stats[bark]["barkskin_armour_cap"], 400.);
+        approx(r.buff_stats[bark]["barkskin_armour_gained"], gain);
+        approx(r.buff_stats[bark]["duration_seconds"], 6.);
+    }
 
     // Zero equipped armour -> cap = 0, gained = 0.
     let mut b_naked = BuildSpec {
@@ -5466,13 +5448,7 @@ fn shapeshift_inherent_form_bonuses_and_effect_scaling() {
         20.,
     );
     let wolf_scaled_rep = pack_eval(wolf_scaled, &[MovementSpeed]);
-    assert!(
-        !wolf_scaled_rep
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "shapeshift_form_stats_effect_+%")
-    );
+    common::assert_no_unsupported_stat(&wolf_scaled_rep, "shapeshift_form_stats_effect_+%");
     approx(wolf_scaled_rep.metrics[&MovementSpeed], 136.);
 
     let mut wyvern_scaled = make("WyvernFlameBreathPlayer");
@@ -5486,13 +5462,7 @@ fn shapeshift_inherent_form_bonuses_and_effect_scaling() {
         wyvern_scaled,
         &[EsRechargeDelay, StunThreshold, AilmentThreshold],
     );
-    assert!(
-        !wyvern_scaled_rep
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "shapeshift_form_stats_effect_+%")
-    );
+    common::assert_no_unsupported_stat(&wyvern_scaled_rep, "shapeshift_form_stats_effect_+%");
     approx(wyvern_scaled_rep.metrics[&EsRechargeDelay], 4.0 / 1.6);
     approx(wyvern_scaled_rep.metrics[&StunThreshold], life * 1.6);
     approx(
@@ -5565,7 +5535,6 @@ fn wave3_sacrosanctum_recoup_defensive_flags_spirit_scaling_and_low_ward() {
         ],
     );
     flags.base_life = 1000.;
-    flags.weapons.push(common::main_hand(100., 1.0, 0.));
     flags.active_buffs.push(("HeraldOfIcePlayer".into(), 20));
     let r_off = checked(eval_pack(&pack, flags.clone(), &[MaxLife, Spirit]));
     approx(
@@ -5868,13 +5837,9 @@ fn wave3_sacrosanctum_recoup_defensive_flags_spirit_scaling_and_low_ward() {
         )],
     ));
     let r_req_fail = eval_pack(&pack, req_b, &[Armour]);
-    assert!(
-        r_req_fail
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "local_requirements_%_to_convert_to_dexterity")
-    );
+    common::assert_rejected(&r_req_fail, |u| {
+        u.stat_id == "local_requirements_%_to_convert_to_dexterity"
+    });
     assert!(
         !r_cross
             .skill_use
@@ -6512,13 +6477,7 @@ fn rev9_tactician_embankment_auras_and_buff_template_consistency() {
         set_id: "SupportMortarCannonPlayer".into(),
     };
     let r_conflict_sup = eval_pack(&pack, direct_sup, &[CritChance]);
-    assert!(
-        r_conflict_sup
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|e| e.reason == "conflicting_support_id")
-    );
+    assert_reason(&r_conflict_sup, "conflicting_support_id");
     assert!(
         r_conflict_sup
             .coverage_gate
@@ -6537,13 +6496,7 @@ fn rev9_tactician_embankment_auras_and_buff_template_consistency() {
         ..Default::default()
     };
     let r_bad_lv = eval_pack(&pack, bad_lv_sup, &[CritChance]);
-    assert!(
-        r_bad_lv
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|e| e.reason == "unknown_support_level")
-    );
+    assert_reason(&r_bad_lv, "unknown_support_level");
     assert!(
         r_bad_lv
             .coverage_gate

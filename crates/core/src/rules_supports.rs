@@ -1,7 +1,7 @@
 //! Family-expanded conversion, support gem, and conditional rules using orthogonal `ModKey + TagMask + ModTag`.
 
 use crate::rules::dsl::{
-    FLAG, FLAT, Field, INC, MILLISECONDS, MORE, PER_MINUTE, PERCENT, PERMYRIAD, bundle, m, mflag,
+    FLAG, FLAT, Field, INC, MILLISECONDS, MORE, PER_MINUTE, PERCENT, PERMYRIAD, bundle, m,
     modifier, mt, per, percent, reg_all, reg_tagged,
 };
 use crate::rules::{
@@ -525,63 +525,43 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("gain_X_wildshard_stacks_on_cast", K::WildshardsPerCast, FLAT, TM::SPELL),
         ("spell_skill_%_chance_to_fire_8_additional_projectiles_in_nova", K::ExtraVolleyChance(8), PERCENT, TM::SPELL),
         ("cannot_consume_infusions", K::Flag(F::CannotConsumeInfusion), FLAG, TM::NONE),
+        ("global_always_hit", K::Flag(F::AlwaysHit), FLAG, TM::NONE),
+        ("global_cannot_crit", K::Flag(F::CannotCrit), FLAG, TM::NONE),
+        ("cannot_consume_power_frenzy_endurance_charges", K::Flag(F::CannotConsumeCharges), FLAG, TM::NONE),
+        ("deal_no_elemental_damage", K::Flag(F::DealNoElementalDamage), FLAG, TM::NONE),
+        ("base_deal_no_chaos_damage", K::Flag(F::DealNoChaosDamage), FLAG, TM::NONE),
+        ("support_pin_buildup_pin_instead_of_stun", K::Flag(F::StunToPin), FLAG, TM::NONE),
+        ("poison_duration_is_skill_duration", K::Flag(F::PoisonUsesSkillDuration), FLAG, TM::NONE),
+        ("poisons_you_inflict_can_stack_infintely", K::Flag(F::NecroticPoison), FLAG, TM::NONE),
+        ("crossbow_skill_has_no_ammo", K::Flag(F::CrossbowNoAmmo), FLAG, TM::NONE),
+        ("wither_on_hit_chance_rollovercapped", K::Flag(F::SurpassingWither), FLAG, TM::NONE),
+        ("base_cannot_apply_parried", K::Flag(F::CannotApplyParried), FLAG, TM::NONE),
+        ("skill_cannot_be_stunned", K::Flag(F::SkillCannotBeStunned), FLAG, TM::NONE),
+        ("skill_cannot_gain_rage_during_use", K::Flag(F::CannotGainRageDuringUse), FLAG, TM::NONE),
+        ("ignores_proximity_shield", K::Flag(F::IgnoresProximityShield), FLAG, TM::NONE),
+        ("infusions_have_infinite_pickup_range", K::Flag(F::InfiniteInfusionPickupRange), FLAG, TM::NONE),
+        ("ground_effects_cannot_trigger", K::Flag(F::GroundCannotTrigger), FLAG, TM::NONE),
+        ("storm_skills_spawn_at_initiator_location", K::Flag(F::StormSpawnsAtCaster), FLAG, TM::STORM),
+        ("self_targeted_storm_skills_target_a_location_instead", K::Flag(F::StormTargetsLocation), FLAG, TM::STORM),
+        ("nova_skills_cast_at_target_location", K::Flag(F::NovaTargetsLocation), FLAG, TM::NOVA),
     ])?;
     reg.register_single(
-        "earthshatter_damage_+%_final_per_spike",
-        vec![mt(
-            T::SupportedSkill,
-            K::HitDamage,
-            MORE,
-            TM::SLAM | TM::FISSURE,
-            vec![Tag::per_var(V::EarthenPillars, 1.)],
-        )],
-    )?;
-    for (id, var) in [
-        (
-            "support_damage_+%_final_per_crossbow_bolt_reloaded_in_past_4_seconds",
-            V::CrossbowBoltsReloadedLastFourSeconds,
-        ),
-        (
-            "support_damage_+%_final_per_crossbow_bolt_reloaded_in_past_8_seconds",
-            V::CrossbowBoltsReloadedLastEightSeconds,
-        ),
-    ] {
-        reg.register_single(
-            id,
-            vec![mt(
-                T::SupportedSkill,
-                K::Damage,
-                MORE,
-                TM::CROSSBOW,
-                vec![Tag::per_var(var, 1.)],
-            )],
-        )?;
-    }
-    reg.register_single(
         "lose_%_of_life_es_and_mana_when_skill_is_used",
-        vec![
+        [
+            (TM::LIFE, SR::MaxLife),
+            (TM::MANA, SR::MaxMana),
+            (TM::ES, SR::MaxEs),
+        ]
+        .map(|(pool, stat)| {
             mt(
                 T::SupportedSkill,
                 K::OnUseResourceLoss,
                 PERCENT,
-                TM::LIFE,
-                vec![percent(SR::MaxLife)],
-            ),
-            mt(
-                T::SupportedSkill,
-                K::OnUseResourceLoss,
-                PERCENT,
-                TM::MANA,
-                vec![percent(SR::MaxMana)],
-            ),
-            mt(
-                T::SupportedSkill,
-                K::OnUseResourceLoss,
-                PERCENT,
-                TM::ES,
-                vec![percent(SR::MaxEs)],
-            ),
-        ],
+                pool,
+                vec![percent(stat)],
+            )
+        })
+        .into(),
     )?;
     #[rustfmt::skip]
     reg_all(reg, T::Player, &[
@@ -589,6 +569,17 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("unique_quill_rain_damage_+%_final", K::Damage, MORE, TM::ATTACK),
         ("all_damage_gained_as_cold_instead", K::Flag(F::GainAllAsColdInstead), FLAG, TM::NONE),
         ("hits_ignore_enemy_elemental_resistances", K::Flag(F::IgnoreEnemyRes), FLAG, TM::ELEM),
+        ("support_pin_physical_damage_can_pin", K::Flag(F::Contributes), FLAG, TM::PHYS | TM::PIN),
+        ("final_strike_is_ancestrally_boosted", K::Flag(F::AncestralReady), FLAG, TM::FINAL_STRIKE),
+        ("repeat_last_step_of_combo_attack", K::Flag(F::RepeatFinalStrike), FLAG, TM::NONE),
+        ("cannot_stun", K::Flag(F::CannotBuild), FLAG, TM::STUN),
+        ("cannot_heavy_stun", K::Flag(F::CannotBuild), FLAG, TM::STUN | TM::IMMOBILISATION),
+        ("cannot_immobilise_enemies", K::Flag(F::CannotBuild), FLAG, TM::IMMOBILISATION),
+        ("cannot_inflict_elemental_ailments", K::Flag(F::CannotBuild), FLAG, TM::ELEM | TM::AILMENT),
+        ("cannot_cause_bleeding", K::Flag(F::CannotBuild), FLAG, TM::BLEED),
+        ("cannot_poison", K::Flag(F::CannotBuild), FLAG, TM::POISON),
+        ("cannot_electrocute", K::Flag(F::CannotBuild), FLAG, TM::ELECTROCUTE),
+        ("cannot_pin", K::Flag(F::CannotBuild), FLAG, TM::PIN),
         ("base_number_of_projectiles", K::BaseProjectiles, FLAT, TM::NONE),
         ("twister_%_chance_for_additional_twister", K::ExtraProjectileChance, PERCENT, TM::PROJECTILE),
         ("number_of_additional_projectiles", K::ExtraProjectiles, FLAT, TM::NONE),
@@ -735,72 +726,6 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
             stage: crate::StageId::PostPools,
         }],
     )?;
-    #[rustfmt::skip]
-    let flags = [
-        ("support_pin_physical_damage_can_pin", F::Contributes, TM::PHYS | TM::PIN),
-        ("final_strike_is_ancestrally_boosted", F::AncestralReady, TM::FINAL_STRIKE),
-        ("repeat_last_step_of_combo_attack", F::RepeatFinalStrike, TM::NONE),
-        ("cannot_stun", F::CannotBuild, TM::STUN),
-        ("cannot_heavy_stun", F::CannotBuild, TM::STUN | TM::IMMOBILISATION),
-        ("cannot_immobilise_enemies", F::CannotBuild, TM::IMMOBILISATION),
-        ("cannot_inflict_elemental_ailments", F::CannotBuild, TM::ELEM | TM::AILMENT),
-        ("cannot_cause_bleeding", F::CannotBuild, TM::BLEED),
-        ("cannot_poison", F::CannotBuild, TM::POISON),
-        ("cannot_electrocute", F::CannotBuild, TM::ELECTROCUTE),
-        ("cannot_pin", F::CannotBuild, TM::PIN),
-    ];
-    for (id, flag, req) in flags {
-        reg.register_single(id, vec![mflag(T::Player, flag, req)])?;
-    }
-    // Support & active-skill implicit restriction/behavior flags.
-    for &(id, flag) in &[
-        ("global_always_hit", F::AlwaysHit),
-        ("global_cannot_crit", F::CannotCrit),
-        (
-            "cannot_consume_power_frenzy_endurance_charges",
-            F::CannotConsumeCharges,
-        ),
-        ("deal_no_elemental_damage", F::DealNoElementalDamage),
-        ("base_deal_no_chaos_damage", F::DealNoChaosDamage),
-        ("support_pin_buildup_pin_instead_of_stun", F::StunToPin),
-        (
-            "poison_duration_is_skill_duration",
-            F::PoisonUsesSkillDuration,
-        ),
-        ("poisons_you_inflict_can_stack_infintely", F::NecroticPoison),
-        ("crossbow_skill_has_no_ammo", F::CrossbowNoAmmo),
-        ("wither_on_hit_chance_rollovercapped", F::SurpassingWither),
-        ("base_cannot_apply_parried", F::CannotApplyParried),
-        ("skill_cannot_be_stunned", F::SkillCannotBeStunned),
-        (
-            "skill_cannot_gain_rage_during_use",
-            F::CannotGainRageDuringUse,
-        ),
-        ("ignores_proximity_shield", F::IgnoresProximityShield),
-        (
-            "infusions_have_infinite_pickup_range",
-            F::InfiniteInfusionPickupRange,
-        ),
-        ("ground_effects_cannot_trigger", F::GroundCannotTrigger),
-    ] {
-        reg.register_single(id, vec![mflag(T::SupportedSkill, flag, TM::NONE)])?;
-    }
-    for (id, flag) in [
-        (
-            "storm_skills_spawn_at_initiator_location",
-            F::StormSpawnsAtCaster,
-        ),
-        (
-            "self_targeted_storm_skills_target_a_location_instead",
-            F::StormTargetsLocation,
-        ),
-    ] {
-        reg.register_single(id, vec![mflag(T::SupportedSkill, flag, TM::STORM)])?;
-    }
-    reg.register_single(
-        "nova_skills_cast_at_target_location",
-        vec![mflag(T::SupportedSkill, F::NovaTargetsLocation, TM::NOVA)],
-    )?;
     reg.register_single(
         "freeze_applies_%_physical_damage_taken_as_armour_break",
         vec![mt(
@@ -845,6 +770,9 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
     #[rustfmt::skip]
     reg_tagged(reg, T::SupportedSkill, &[
         ("sacrifice_%_life_on_skill_use", K::OnUseResourceLoss, PERCENT, TM::LIFE, percent(SR::MaxLife)),
+        ("earthshatter_damage_+%_final_per_spike", K::HitDamage, MORE, TM::SLAM | TM::FISSURE, Tag::per_var(V::EarthenPillars, 1.)),
+        ("support_damage_+%_final_per_crossbow_bolt_reloaded_in_past_4_seconds", K::Damage, MORE, TM::CROSSBOW, Tag::per_var(V::CrossbowBoltsReloadedLastFourSeconds, 1.)),
+        ("support_damage_+%_final_per_crossbow_bolt_reloaded_in_past_8_seconds", K::Damage, MORE, TM::CROSSBOW, Tag::per_var(V::CrossbowBoltsReloadedLastEightSeconds, 1.)),
         ("support_pierce_damage_+%_final_per_pierced_target", K::Projectile(P::AfterPierce), MORE, TM::NONE, per(SR::TargetsPierced, 1.)),
         ("spiral_volley_damage_+%_final_when_frenzy_charges_consumed", K::Damage, MORE, TM::PROJECTILE, Tag::at_least(V::FrenzyChargesOnUse, 1.)),
         ("spiral_volley_damage_+%_final_per_frenzy_charge_consumed", K::Damage, MORE, TM::PROJECTILE, Tag::per_var(V::FrenzyChargesOnUse, 1.)),

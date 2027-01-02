@@ -1,4 +1,5 @@
 pub mod common;
+use serde_json::json;
 use std::sync::{Arc, LazyLock};
 
 use pobr_core::{
@@ -36,11 +37,16 @@ fn transformed_gems_use_their_own_localized_template() {
 #[test]
 fn wegame_ascendancies_resolve_to_exportable_base_classes() {
     let (pack, zh, dec) = &*DATA;
-    for (name, class) in [("Spirit Walker", "Huntress"), ("Assassin", "Shadow")] {
-        let json = serde_json::json!({"format": "wegame", "version": 1, "role": {"level": 90, "class_name": name}});
+    for (raw_name, exp_class, exp_asc) in [
+        ("Spirit Walker", "Huntress", "Spirit Walker"),
+        ("灵魂行者", "Huntress", "Spirit Walker"),
+        ("Assassin", "Shadow", "Assassin"),
+        ("刺客", "Shadow", "Assassin"),
+    ] {
+        let json = serde_json::json!({"format": "wegame", "version": 1, "role": {"level": 90, "class_name": raw_name}});
         let imported = import_wegame_json(&json.to_string(), pack, Some(zh), dec).unwrap();
-        assert_eq!(imported.summary.class_name, class);
-        assert_eq!(imported.summary.ascendancy_name, name);
+        assert_eq!(imported.summary.class_name, exp_class);
+        assert_eq!(imported.summary.ascendancy_name, exp_asc);
     }
 }
 
@@ -122,12 +128,7 @@ fn wegame_radius_grants_require_a_recognized_socket_base_and_stay_scoped() {
     for (base, rarity) in [("宝钻", 3), ("unknown", 2), ("失落的蓝玉", 255)] {
         let invalid = import(base, rarity, "");
         assert!(invalid.radius_jewel_grants.is_empty());
-        assert!(
-            invalid
-                .import_unsupported
-                .iter()
-                .any(|e| e.reason == "unmatched_item_line")
-        );
+        common::assert_import_issue(&invalid, "unmatched_item_line");
     }
 }
 
@@ -301,7 +302,6 @@ fn wegame_rejects_bad_format_and_oversized_payloads() {
     let import = |raw: &str| import_wegame_json(raw, &pack, None, &dec);
     let oversized = " ".repeat(pobr_core::wegame::MAX_WEGAME_BYTES + 1);
     assert!(import(&oversized).is_err_and(|e| e.contains("payload exceeds")));
-    let too_many = vec!["x"; pobr_core::clipboard::MAX_CLIPBOARD_LINES + 1];
     for filler in ["x", "插槽绑定\n", "你\n好"] {
         let too_many = vec![filler; pobr_core::clipboard::MAX_CLIPBOARD_LINES + 1];
         let lines = serde_json::json!({
@@ -313,7 +313,6 @@ fn wegame_rejects_bad_format_and_oversized_payloads() {
             "expected immediate Err for {filler:?}"
         );
     }
-    let _ = too_many;
     assert!(import(r#"{"format":"other","version":1,"role":{"level":1}}"#).is_err());
     assert!(import(r#"{"format":"wegame","version":99,"role":{"level":1}}"#).is_err());
 }
@@ -403,6 +402,7 @@ fn wegame_keeps_keyword_evidence_for_negative_resistances() {
     assert_eq!(slots[0].stat_id, "base_fire_damage_resistance_%");
     assert_eq!(slots[0].value, -10.);
     assert_eq!(imp.summary.unmatched_item_lines, 2);
+    assert_eq!(imp.build.import_unsupported.len(), 2);
     assert!(
         imp.build
             .import_unsupported
@@ -453,27 +453,75 @@ fn wegame_variant_headers_distinguish_ward_block_and_catalysts() {
 #[test]
 fn wegame_disambiguates_armour_by_local_rolls_and_quality() {
     let (pack, zh, dec) = &*DATA;
-    let input = r#"{"format":"wegame","version":1,"role":{"level":90},
-        "equipments":[{"inventoryId":"BodyArmour","baseType":"符文献祭盛装",
-        "properties":[{"type":6,"values":[["+20%",1]]},{"type":17,"values":[["979",1]]},
-                      {"type":18,"values":[["303",1]]}],
-        "explicitMods":["+150 点闪避值","+47 能量护盾上限","护甲、闪避和能量护盾提高 105%"]}]}"#;
-    let imp = import_wegame_json(input, pack, Some(zh), dec).unwrap();
+    let import = |evasion, sockets: &[serde_json::Value]| {
+        let input = serde_json::json!({"format":"wegame","version":1,"role":{"level":90},
+            "equipments":[{"inventoryId":"BodyArmour","baseType":"符文献祭盛装",
+            "socketedItems": sockets,
+            "properties":[{"type":6,"values":[["+20%",1]]},{"type":17,"values":[[evasion,1]]},
+                          {"type":18,"values":[["303",1]]}],
+            "explicitMods":["+150 点闪避值","+47 能量护盾上限","护甲、闪避和能量护盾提高 105%"]}]});
+        import_wegame_json(&input.to_string(), pack, Some(zh), dec).unwrap()
+    };
+    let imp = import("979", &[]);
     let id = &imp.build.equipped_bases[0].1;
     assert!(id.ends_with("FourBodyStrDexInt2Verisium3"));
-    assert!(
-        imp.build
-            .packets
-            .iter()
-            .all(|p| &p.provenance.entity_id == id)
+    assert_eq!(imp.summary.decoded_item_packets, 1);
+    let [body] = imp.build.packets.as_slice() else {
+        panic!("expected the resolved armour packet");
+    };
+    assert_eq!(&body.provenance.entity_id, id);
+    assert_eq!(
+        body.slots.iter().map(|s| s.value).collect::<Vec<_>>(),
+        [150., 47., 105.]
     );
-    let bad = import_wegame_json(&input.replace("979", "900"), pack, Some(zh), dec).unwrap();
+    // Discard the whole item, including a jewel that only contributes its base.
+    let bad = import("900", &[serde_json::json!({"baseType":"Ruby"})]);
+    assert_eq!(bad.summary.decoded_item_packets, 0);
     assert!(bad.build.equipped_bases.is_empty());
     assert!(bad.build.packets.is_empty());
     assert_eq!(
         bad.build.import_unsupported[0].reason,
         "ambiguous_base_item"
     );
+}
+
+#[test]
+fn wegame_jewel_pairs_follow_native_types_and_localized_bases() {
+    let (pack, zh, dec) = &*DATA;
+    let share = serde_json::json!({
+        "format": "wegame", "version": 1, "role": {"level": 90},
+        "talent_tree": {"hashes": [41263, 28475, 32763], "jewel_data": {"3": {"type": "JewelRadiusInt"}}},
+        "jewel_data": [
+            {"socket_id": "PassiveJewel_3", "jewel": {"rarity": 2}},
+            {"socket_id": "PassiveJewel_7", "jewel": {"name": "红玉", "explicitMods": [
+                "Blind Enemies on Hit while you have a Ruby and a Sapphire socketed in your tree"
+            ]}},
+            {"socket_id": "PassiveJewel_17", "jewel": {"name": "翡翠", "explicitMods": [
+                "Debilitate Enemies on Hit while you have an Emerald and a Sapphire socketed in your tree"
+            ]}}
+        ]
+    });
+    let mut b = import_wegame_json(&share.to_string(), pack, Some(zh), dec)
+        .unwrap()
+        .build;
+    b.spell_base = Some(common::spell(&[pobr_core::DamageType::Fire], 100.));
+    common::set_var(&mut b, pobr_core::ScenarioVar::SecondsSinceHitOnTarget, 0.);
+    let session = Session::open_with_pack(b, pack.clone()).unwrap();
+    let metrics = [BlindChance, PhysMaxHit];
+    let both = common::checked(session.eval(&metrics));
+    let remove = |graph_id| {
+        common::checked(
+            session.eval_patched(&[pobr_core::BuildPatch::RemoveJewel { graph_id }], &metrics),
+        )
+    };
+    let no_blue = remove(41263);
+    common::approx(both.metrics[&BlindChance], 1.);
+    common::approx(no_blue.metrics[&BlindChance], 0.);
+    common::approx(
+        both.metrics[&PhysMaxHit],
+        no_blue.metrics[&PhysMaxHit] / 0.9,
+    );
+    common::approx(remove(32763).metrics[&BlindChance], 1.);
 }
 
 #[test]
@@ -583,16 +631,7 @@ fn wegame_charge_wording_uses_local_flask_rolls_only() {
     "talent_tree":{"hashes":[]},"skills":[]}"#;
     let armour_imp = import_wegame_json(armour_sample, pack, Some(zh), dec).unwrap();
     let armour_rep = common::eval_pack(pack, armour_imp.build, &[]);
-    assert!(!armour_rep.complete);
-    assert!(
-        armour_rep
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "local_max_charges_+%"),
-        "{:?}",
-        armour_rep.coverage_gate.unsupported
-    );
+    common::assert_rejected(&armour_rep, |u| u.stat_id == "local_max_charges_+%");
 }
 
 #[test]
@@ -822,72 +861,6 @@ fn wegame_sceptre_augments_corrupted_ring3_and_multiline_bonded_entry() {
         &[Spirit, FireRes],
     ));
     common::approx(with_r3.metrics[&FireRes] - without_r3.metrics[&FireRes], 5.);
-
-    // 3. WeGame JSON import of Fox Idol + Hawk Idol + socketed effect + Conqueror's Demand
-    //    normalizes augments, grants Hawk Idol's scaled Bonded Cold Res, and avoids affinity ambiguity.
-    let fox_wg = r#"{
-      "format": "wegame",
-      "version": 1,
-      "role": { "level": 90, "class_name": "女巫" },
-      "equipments": [
-        {
-          "inventoryId": "BodyArmour",
-          "baseType": "邪恶束衣",
-          "frameType": 2,
-          "properties": [{ "type": 18, "values": [["500", 1]] }],
-          "socketedItems": [
-            { "baseType": "狐狸雕像" },
-            { "baseType": "鹰隼雕像" }
-          ],
-          "runeMods": [
-            "[Deflect|偏转值]提高 16%",
-            "纽带：所有技能宝石品质 +5%",
-            "纽带：冰霜抗性 +12%",
-            "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果"
-          ],
-          "explicitMods": [
-            { "description": "+50 [Life|生命]上限" },
-            { "description": "镶嵌的[Augment|增幅器]物品效果提高 60%" }
-          ]
-        }
-      ],
-      "talent_tree": { "hashes": [] },
-      "skills": []
-    }"#;
-    let mut fox_imp = import_wegame_json(fox_wg, pack, Some(zh), decoder).unwrap();
-    assert_eq!(
-        fox_imp.summary.unmatched_item_lines, 0,
-        "{:?}",
-        fox_imp.build.import_unsupported
-    );
-    let attack_tag = pack.affinities.tags["attack"];
-    let assault_key =
-        pack.affinities.choices["unique_jewel_conquerors_demand_lesser_affinity_selection"]
-            .iter()
-            .find(|(_, grant)| grant.tag == attack_tag)
-            .map(|(&key, _)| f64::from(key))
-            .expect("Lesser Assault Affinity");
-    fox_imp.build.packets.push(pobr_core::SourcePacket {
-        instance_id: pobr_core::SourceInstanceId("jewel_aff".into()),
-        domain: pobr_core::SourceDomain::Item {
-            slot: pobr_core::SlotKind::Jewel,
-            is_local_section: false,
-        },
-        slots: vec![pobr_core::StatSlot {
-            stat_id: "unique_jewel_conquerors_demand_lesser_affinity_selection".into(),
-            value: assault_key,
-            is_local: false,
-        }],
-        provenance: Default::default(),
-    });
-    let fox_rep = common::checked(
-        Session::open_with_pack(fox_imp.build, pack.clone())
-            .unwrap()
-            .eval(&[ColdRes, MaxEs]),
-    );
-    // Hawk Idol Bonded (+12% Cold Res) scaled by +60% socketed augment effect -> trunc(12 * 1.6) = +19%
-    // on top of the imported -60% elemental resistance penalty.
-    common::approx(fox_rep.metrics[&ColdRes], -60. + 19.);
 }
 
 #[test]
@@ -930,345 +903,200 @@ fn wegame_sceptre_rabbit_idol_scaled_augment_keeps_spirit() {
     common::approx(rep.metrics[&Spirit], 184.);
 }
 
-#[test]
-fn wegame_fox_idol_unscaled_validation_roundtrip_and_forged_provenance_rejection() {
+// Only add frameType when the share supplied a rarity. An absent field is distinct from rare.
+fn socketed_armour(
+    class: &str,
+    mut item: serde_json::Value,
+    frame: Option<u8>,
+    sockets: &[&str],
+    runes: &[&str],
+    mods: &[&str],
+) -> pobr_core::ImportedBuild {
     let (pack, zh, decoder) = &*DATA;
+    if let Some(frame) = frame {
+        item["frameType"] = json!(frame);
+    }
+    item["socketedItems"] = sockets
+        .iter()
+        .map(|name| json!({"baseType": name}))
+        .collect();
+    item["runeMods"] = json!(runes);
+    item["explicitMods"] = mods
+        .iter()
+        .map(|line| json!({"description": line}))
+        .collect();
+    let share = json!({
+        "format": "wegame", "version": 1, "role": {"level": 90, "class_name": class},
+        "equipments": [item], "talent_tree": {"hashes": []}, "skills": []
+    });
+    import_wegame_json(&share.to_string(), pack, Some(zh), decoder).unwrap()
+}
 
-    // 1. Valid unscaled Fox Idol + Hawk Idol normalizes cleanly, grants +12% ColdRes,
-    //    and survives JSON round-trip identically.
-    let valid_wg = r#"{
-      "format": "wegame",
-      "version": 1,
-      "role": { "level": 90, "class_name": "女巫" },
-      "equipments": [
-        {
-          "inventoryId": "BodyArmour",
-          "baseType": "邪恶束衣",
-          "frameType": 2,
-          "properties": [{ "type": 18, "values": [["500", 1]] }],
-          "socketedItems": [
-            { "baseType": "狐狸雕像" },
-            { "baseType": "鹰隼雕像" }
-          ],
-          "runeMods": [
-            "[Deflect|偏转值]提高 10%",
-            "纽带：所有技能宝石品质 +5%",
-            "纽带：冰霜抗性 +12%",
-            "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果"
-          ],
-          "explicitMods": [{ "description": "+50 [Life|生命]上限" }]
-        }
-      ],
-      "talent_tree": { "hashes": [] },
-      "skills": []
-    }"#;
-    let imp = import_wegame_json(valid_wg, pack, Some(zh), decoder).unwrap();
+const FOX_BONDED: &str =
+    "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果";
+const FOX_QUALITY: &str = "纽带：所有技能宝石品质 +5%";
+const HAWK_RES: &str = "纽带：冰霜抗性 +12%";
+const HAWK_DEFLECT: &str = "[Deflect|偏转值]提高 10%";
+const FOX_HAWK: [&str; 2] = ["狐狸雕像", "鹰隼雕像"];
+const FOX_HAWK_RUNES: [&str; 4] = [HAWK_DEFLECT, FOX_QUALITY, HAWK_RES, FOX_BONDED];
+
+fn wegame_chest(base: &str, es: &str) -> serde_json::Value {
+    json!({"inventoryId": "BodyArmour", "baseType": base,
+           "properties": [{"type": 18, "values": [[es, 1]]}]})
+}
+
+#[test]
+fn wegame_fox_idol_scales_bonded_resistance_and_rejects_forged_grants() {
+    let (pack, _, _) = &*DATA;
+    let robe = |idols: &[&str], runes: &[&str], mods: &[&str]| {
+        socketed_armour(
+            "女巫",
+            wegame_chest("邪恶束衣", "500"),
+            Some(2),
+            idols,
+            runes,
+            mods,
+        )
+    };
+    let life = "+50 [Life|生命]上限";
+    let imp = robe(&FOX_HAWK, &FOX_HAWK_RUNES, &[life]);
     assert_eq!(imp.summary.unmatched_item_lines, 0);
-    let r1 = common::checked(common::eval_pack(pack, imp.build.clone(), &[ColdRes]));
-    common::approx(r1.metrics[&ColdRes], -60. + 12.);
-    let roundtrip: pobr_core::BuildSpec =
-        serde_json::from_str(&serde_json::to_string(&imp.build).unwrap()).unwrap();
-    let r2 = common::checked(common::eval_pack(pack, roundtrip, &[ColdRes]));
-    common::approx(r2.metrics[&ColdRes], -60. + 12.);
+    for build in [imp.build.clone(), common::json_roundtrip(&imp.build)] {
+        common::assert_pack_values(pack, build, [(ColdRes, -60. + 12.)]);
+    }
+    common::assert_duplicate_idols(pack, imp.build);
 
-    // 2. Unscaled 1x Fox Idol with 2x NON_FOX_IDOLS markers must fail closed with unverified_socket_grants.
-    let dup_marker_wg = r#"{
-      "format": "wegame",
-      "version": 1,
-      "role": { "level": 90, "class_name": "女巫" },
-      "equipments": [
-        {
-          "inventoryId": "BodyArmour",
-          "baseType": "邪恶束衣",
-          "frameType": 2,
-          "properties": [{ "type": 18, "values": [["500", 1]] }],
-          "socketedItems": [{ "baseType": "狐狸雕像" }],
-          "runeMods": [
-            "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果",
-            "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果"
-          ],
-          "explicitMods": [{ "description": "+50 [Life|生命]上限" }]
-        }
-      ],
-      "talent_tree": { "hashes": [] },
-      "skills": []
-    }"#;
-    let dup_imp = import_wegame_json(dup_marker_wg, pack, Some(zh), decoder).unwrap();
-    let dup_r = common::eval_pack(pack, dup_imp.build, &[ColdRes]);
-    common::assert_reason(&dup_r, "unverified_socket_grants");
+    // Scaling still applies with Conqueror's Demand present. Bonded Cold Res truncates at 19.
+    let mut scaled = robe(
+        &FOX_HAWK,
+        &[
+            "[Deflect|偏转值]提高 16%",
+            FOX_QUALITY,
+            HAWK_RES,
+            FOX_BONDED,
+        ],
+        &[life, "镶嵌的[Augment|增幅器]物品效果提高 60%"],
+    );
+    assert_eq!(
+        scaled.summary.unmatched_item_lines, 0,
+        "{:?}",
+        scaled.build.import_unsupported
+    );
+    let attack_tag = pack.affinities.tags["attack"];
+    let affinity = "unique_jewel_conquerors_demand_lesser_affinity_selection";
+    let assault_key = pack.affinities.choices[affinity]
+        .iter()
+        .find(|(_, grant)| grant.tag == attack_tag)
+        .map(|(&key, _)| f64::from(key))
+        .expect("Lesser Assault Affinity");
+    scaled.build.packets.push(common::item_pkt(
+        "jewel_aff",
+        pobr_core::SlotKind::Jewel,
+        &[(affinity, assault_key, false)],
+    ));
+    let report = common::checked(common::eval_pack(pack, scaled.build, &[ColdRes, MaxEs]));
+    common::approx(report.metrics[&ColdRes], -60. + 19.);
 
-    // 3. Forged serialized `idol_bonded: true` on a Hawk-Idol-only robe fails closed with zero ColdRes bonus.
-    let hawk_only_wg = r#"{
-      "format": "wegame",
-      "version": 1,
-      "role": { "level": 90, "class_name": "女巫" },
-      "equipments": [
-        {
-          "inventoryId": "BodyArmour",
-          "baseType": "邪恶束衣",
-          "frameType": 2,
-          "properties": [{ "type": 18, "values": [["500", 1]] }],
-          "socketedItems": [{ "baseType": "鹰隼雕像" }],
-          "runeMods": [
-            "[Deflect|偏转值]提高 10%",
-            "纽带：冰霜抗性 +12%"
-          ],
-          "explicitMods": [{ "description": "+50 [Life|生命]上限" }]
-        }
-      ],
-      "talent_tree": { "hashes": [] },
-      "skills": []
-    }"#;
-    let hawk_imp = import_wegame_json(hawk_only_wg, pack, Some(zh), decoder).unwrap();
-    let mut raw_json: serde_json::Value = serde_json::to_value(&hawk_imp.build).unwrap();
-    for pkt in raw_json["packets"].as_array_mut().unwrap() {
-        if let Some(aug) = pkt["provenance"]["augments"].as_object_mut() {
-            aug.insert("idol_bonded".into(), serde_json::Value::Bool(true));
+    let duplicate = robe(&["狐狸雕像"], &[FOX_BONDED, FOX_BONDED], &[life]);
+    let report = common::eval_pack(pack, duplicate.build, &[ColdRes]);
+    common::assert_reason(&report, "unverified_socket_grants");
+    common::approx(report.metrics[&ColdRes], -60.);
+
+    // A forged bonded flag cannot replace the missing Fox Idol.
+    let hawk = robe(&["鹰隼雕像"], &[HAWK_DEFLECT, HAWK_RES], &[life]);
+    common::assert_clean_import(&hawk.build);
+    let mut raw = serde_json::to_value(hawk.build).unwrap();
+    let augments = raw["packets"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find_map(|pkt| pkt["provenance"]["augments"].as_object_mut())
+        .expect("Hawk Idol provenance");
+    augments.insert("idol_bonded".into(), json!(true));
+    let forged = common::eval_pack(pack, serde_json::from_value(raw).unwrap(), &[ColdRes]);
+    common::assert_reason(&forged, "unverified_socket_grants");
+    common::approx(forged.metrics[&ColdRes], -60.);
+}
+
+#[test]
+fn wegame_soul_core_redirect_requires_a_verified_unique_base() {
+    let (pack, _, _) = &*DATA;
+    for (base, es, frame, expected) in [
+        ("邪恶束衣", "500", Some(2), 10.),
+        ("献祭盛装", "700", None, 10.),
+        ("献祭盛装", "700", Some(3), 20.),
+    ] {
+        let build = socketed_armour(
+            "女巫",
+            wegame_chest(base, es),
+            frame,
+            &["阿兹卡帕的灵核"],
+            &["被击败的敌人掉落的金币数量提高 10%"],
+            &[
+                "镶嵌的[SoulCore|灵核]效果提高 100%",
+                "该物品如同手部装备一样从镶嵌的[SoulCore|灵核]中获得加成",
+            ],
+        )
+        .build;
+        let gold = build
+            .packets
+            .iter()
+            .flat_map(|p| &p.slots)
+            .find(|s| s.stat_id == "gold_+%_from_enemies")
+            .expect("gold rune");
+        common::approx(gold.value, expected);
+        if frame == Some(3) {
+            common::assert_clean_import(&build);
+            common::checked(common::eval_pack(
+                pack,
+                common::json_roundtrip(&build),
+                &[MaxEs],
+            ));
+        } else {
+            common::assert_import_issue(&build, "unverified_socket_grants");
+            common::assert_reason(
+                &common::eval_pack(pack, build, &[MaxEs]),
+                "unverified_socket_grants",
+            );
         }
     }
-    let forged_build: pobr_core::BuildSpec = serde_json::from_value(raw_json).unwrap();
-    let forged_r = common::eval_pack(pack, forged_build, &[ColdRes]);
-    common::assert_reason(&forged_r, "unverified_socket_grants");
-    common::approx(forged_r.metrics[&ColdRes], -60.);
+}
 
-    // 4. Forged same-item_class redirect on rare Vile Robe fails closed at import time before
-    //    mutating socketed rune values.
-    let forged_redirect_wg = r#"{
-      "format": "wegame",
-      "version": 1,
-      "role": { "level": 90, "class_name": "女巫" },
-      "equipments": [
-        {
-          "inventoryId": "BodyArmour",
-          "baseType": "邪恶束衣",
-          "frameType": 2,
-          "properties": [{ "type": 18, "values": [["500", 1]] }],
-          "socketedItems": [{ "baseType": "阿兹卡帕的灵核" }],
-          "runeMods": ["被击败的敌人掉落的金币数量提高 10%"],
-          "explicitMods": [
-            { "description": "镶嵌的[SoulCore|灵核]效果提高 100%" },
-            { "description": "该物品如同手部装备一样从镶嵌的[SoulCore|灵核]中获得加成" }
-          ]
-        }
-      ],
-      "talent_tree": { "hashes": [] },
-      "skills": []
-    }"#;
-    let redirect_imp = import_wegame_json(forged_redirect_wg, pack, Some(zh), decoder).unwrap();
-    assert!(
-        redirect_imp
-            .build
-            .import_unsupported
-            .iter()
-            .any(|u| u.reason == "unverified_socket_grants"),
-        "{:?}",
-        redirect_imp.build.import_unsupported
-    );
-    let gold_slot = redirect_imp
-        .build
-        .packets
-        .iter()
-        .flat_map(|p| &p.slots)
-        .find(|s| s.stat_id == "gold_+%_from_enemies")
-        .expect("forged WeGame rune slot preserved unmutated");
-    common::approx(gold_slot.value, 10.);
-
-    // 5. Mixing WeGame chest (`wg_item:*`) and UI chest (`ui_slot:bodyarmour`) augment packets on
-    //    the same physical Body Armour slot fails closed without granting or doubling Fox + Hawk ColdRes.
-    let mut mixed_wg_ui = imp.build.clone();
-    let ui_fox_hawk: pobr_core::Augments =
-        serde_json::from_str(r#"{"names":["Fox Idol","Hawk Idol"],"idol_bonded":true}"#).unwrap();
-    mixed_wg_ui.packets.push(pobr_core::SourcePacket {
-        domain: pobr_core::SourceDomain::Clipboard {
-            locale: pobr_core::LocaleCode::En,
-            slot: pobr_core::SlotKind::Armour,
-        },
-        provenance: pobr_core::Provenance {
-            entity_id: "Metadata/Items/Armours/BodyArmours/FourBodyInt3Endgame".into(),
-            augments: Some(Box::new(ui_fox_hawk)),
-            mod_tags: Some("".into()),
-            ..Default::default()
-        },
-        ..common::item_pkt("ui_slot:bodyarmour", pobr_core::SlotKind::Armour, &[])
-    });
-    let r_mixed_wg_ui = common::eval_pack(pack, mixed_wg_ui, &[ColdRes]);
-    assert!(!r_mixed_wg_ui.complete);
-    common::assert_reason(&r_mixed_wg_ui, "unverified_socket_grants");
-    common::approx(r_mixed_wg_ui.metrics[&ColdRes], -60.);
-
-    // 6. `献祭盛装` (`Sacrificial Regalia`) with missing `frameType` (`unique: None`) rejects
-    //    Atziri's Splendour redirect and preserves `10%` gold unmutated, whereas explicit
-    //    `frameType: 3` (`unique: Some(true)`) scales `10% -> 20%` and evaluates `complete == true`
-    //    across JSON round-trip.
-    let make_regalia_wg = |frame_field: &str| {
-        format!(
-            r#"{{
-              "format": "wegame",
-              "version": 1,
-              "role": {{ "level": 90, "class_name": "女巫" }},
-              "equipments": [
-                {{
-                  "inventoryId": "BodyArmour",
-                  "baseType": "献祭盛装"{frame_field},
-                  "properties": [{{ "type": 18, "values": [["700", 1]] }}],
-                  "socketedItems": [{{ "baseType": "阿兹卡帕的灵核" }}],
-                  "runeMods": ["被击败的敌人掉落的金币数量提高 10%"],
-                  "explicitMods": [
-                    {{ "description": "镶嵌的[SoulCore|灵核]效果提高 100%" }},
-                    {{ "description": "该物品如同手部装备一样从镶嵌的[SoulCore|灵核]中获得加成" }}
-                  ]
-                }}
-              ],
-              "talent_tree": {{ "hashes": [] }},
-              "skills": []
-            }}"#
+#[test]
+fn wegame_bringer_of_rain_preserves_unique_provenance_after_consuming_runes() {
+    let (pack, _, _) = &*DATA;
+    let helm = |frame, idols: &[&str], runes: &[&str]| {
+        socketed_armour(
+            "战士",
+            json!({"inventoryId": "Helm", "baseType": "华饰之盔",
+            "properties": [{"type": 16, "values": [["600", 1]]}]}),
+            frame,
+            idols,
+            runes,
+            &["此物品可作为胸甲获得镶嵌物的加成"],
         )
+        .build
     };
-    let missing_ft_imp = import_wegame_json(&make_regalia_wg(""), pack, Some(zh), decoder).unwrap();
-    assert!(
-        missing_ft_imp
-            .build
-            .import_unsupported
-            .iter()
-            .any(|u| u.reason == "unverified_socket_grants"),
-        "{:?}",
-        missing_ft_imp.build.import_unsupported
-    );
-    let unmutated_gold = missing_ft_imp
-        .build
-        .packets
-        .iter()
-        .flat_map(|p| &p.slots)
-        .find(|s| s.stat_id == "gold_+%_from_enemies")
-        .expect("missing-frameType rune slot preserved unmutated");
-    common::approx(unmutated_gold.value, 10.);
-    let r_missing_ft = common::eval_pack(pack, missing_ft_imp.build, &[MaxEs]);
-    assert!(!r_missing_ft.complete);
-    common::assert_reason(&r_missing_ft, "unverified_socket_grants");
+    let missing = helm(None, &FOX_HAWK, &FOX_HAWK_RUNES);
+    common::assert_import_issue(&missing, "unverified_socket_grants");
+    let report = common::eval_pack(pack, missing, &[ColdRes]);
+    common::assert_reason(&report, "unverified_socket_grants");
+    common::approx(report.metrics[&ColdRes], -60.);
 
-    let unique_ft_imp = import_wegame_json(
-        &make_regalia_wg(r#", "frameType": 3"#),
-        pack,
-        Some(zh),
-        decoder,
-    )
-    .unwrap();
-    assert!(
-        unique_ft_imp.build.import_unsupported.is_empty(),
-        "{:?}",
-        unique_ft_imp.build.import_unsupported
-    );
-    let scaled_gold = unique_ft_imp
-        .build
-        .packets
-        .iter()
-        .flat_map(|p| &p.slots)
-        .find(|s| s.stat_id == "gold_+%_from_enemies")
-        .expect("unique Atziri's Splendour scaled gold slot");
-    common::approx(scaled_gold.value, 20.);
-    let unique_ft_rt: pobr_core::BuildSpec =
-        serde_json::from_str(&serde_json::to_string(&unique_ft_imp.build).unwrap()).unwrap();
-    common::checked(common::eval_pack(pack, unique_ft_rt, &[MaxEs]));
+    let unique = helm(Some(3), &FOX_HAWK, &FOX_HAWK_RUNES);
+    common::assert_clean_import(&unique);
+    common::assert_pack_values(pack, unique, [(ColdRes, -60. + 12.)]);
 
-    // 7. All-consumed unique `华饰之盔` (`The Bringer of Rain`, `frameType: 3`) preserves
-    //    `unique: Some(true)` on its empty augment marker packet, while missing `frameType` rejects.
-    let make_bor_wg = |frame_field: &str| {
-        format!(
-            r#"{{
-              "format": "wegame",
-              "version": 1,
-              "role": {{ "level": 90, "class_name": "战士" }},
-              "equipments": [
-                {{
-                  "inventoryId": "Helm",
-                  "baseType": "华饰之盔"{frame_field},
-                  "properties": [{{ "type": 16, "values": [["600", 1]] }}],
-                  "socketedItems": [
-                    {{ "baseType": "狐狸雕像" }},
-                    {{ "baseType": "鹰隼雕像" }}
-                  ],
-                  "runeMods": [
-                    "[Deflect|偏转值]提高 10%",
-                    "纽带：所有技能宝石品质 +5%",
-                    "纽带：冰霜抗性 +12%",
-                    "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果"
-                  ],
-                  "explicitMods": [
-                    {{ "description": "此物品可作为胸甲获得镶嵌物的加成" }}
-                  ]
-                }}
-              ],
-              "talent_tree": {{ "hashes": [] }},
-              "skills": []
-            }}"#
-        )
-    };
-    let bor_none_wg = import_wegame_json(&make_bor_wg(""), pack, Some(zh), decoder).unwrap();
-    assert!(
-        bor_none_wg
-            .build
-            .import_unsupported
-            .iter()
-            .any(|u| u.reason == "unverified_socket_grants"),
-        "{:?}",
-        bor_none_wg.build.import_unsupported
-    );
-    let r_bor_none = common::eval_pack(pack, bor_none_wg.build, &[ColdRes]);
-    assert!(!r_bor_none.complete);
-    common::assert_reason(&r_bor_none, "unverified_socket_grants");
-    common::approx(r_bor_none.metrics[&ColdRes], -60.);
-
-    let bor_unique_wg =
-        import_wegame_json(&make_bor_wg(r#", "frameType": 3"#), pack, Some(zh), decoder).unwrap();
-    assert!(
-        bor_unique_wg.build.import_unsupported.is_empty(),
-        "{:?}",
-        bor_unique_wg.build.import_unsupported
-    );
-    let r_bor_unique = common::checked(common::eval_pack(pack, bor_unique_wg.build, &[ColdRes]));
-    common::approx(r_bor_unique.metrics[&ColdRes], -60. + 12.);
-
-    // With Fox-Idol-only all-consumed lines, the empty marker packet preserves `unique: Some(true)`.
-    let bor_fox_only_wg = r#"{
-      "format": "wegame",
-      "version": 1,
-      "role": { "level": 90, "class_name": "战士" },
-      "equipments": [
-        {
-          "inventoryId": "Helm",
-          "baseType": "华饰之盔",
-          "frameType": 3,
-          "properties": [{ "type": 16, "values": [["600", 1]] }],
-          "socketedItems": [{ "baseType": "狐狸雕像" }],
-          "runeMods": [
-            "纽带：所有技能宝石品质 +5%",
-            "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果"
-          ],
-          "explicitMods": [
-            { "description": "此物品可作为胸甲获得镶嵌物的加成" }
-          ]
-        }
-      ],
-      "talent_tree": { "hashes": [] },
-      "skills": []
-    }"#;
-    let bor_empty_wg = import_wegame_json(bor_fox_only_wg, pack, Some(zh), decoder).unwrap();
-    assert!(
-        bor_empty_wg.build.import_unsupported.is_empty(),
-        "{:?}",
-        bor_empty_wg.build.import_unsupported
-    );
-    let wg_marker = bor_empty_wg
-        .build
+    let fox = helm(Some(3), &["狐狸雕像"], &[FOX_QUALITY, FOX_BONDED]);
+    common::assert_clean_import(&fox);
+    let marker = fox
         .packets
         .iter()
         .find(|p| p.provenance.augments.is_some())
         .expect("WeGame empty augment marker preserved");
-    assert!(wg_marker.slots.is_empty());
-    assert_eq!(wg_marker.provenance.unique, Some(true));
-    let bor_empty_wg_rt: pobr_core::BuildSpec =
-        serde_json::from_str(&serde_json::to_string(&bor_empty_wg.build).unwrap()).unwrap();
-    common::checked(common::eval_pack(pack, bor_empty_wg_rt, &[ColdRes]));
+    assert!(marker.slots.is_empty());
+    assert_eq!(marker.provenance.unique, Some(true));
+    common::assert_pack_values(pack, common::json_roundtrip(&fox), [(ColdRes, -60.)]);
 }
 
 #[test]
@@ -1393,11 +1221,7 @@ fn wegame_runeseekers_call_legacy_and_empty_socket_effect_controls() {
       "skills": []
     }"#;
     let mut imp = import_wegame_json(weapon_wg, pack, Some(zh), decoder).unwrap();
-    assert!(
-        imp.build.import_unsupported.is_empty(),
-        "{:?}",
-        imp.build.import_unsupported
-    );
+    common::assert_clean_import(&imp.build);
     let aug = imp
         .build
         .packets
@@ -1415,8 +1239,7 @@ fn wegame_runeseekers_call_legacy_and_empty_socket_effect_controls() {
     imp.build.skill_level = Some(common::level_20("SparkPlayer"));
     let base_r = common::checked(common::eval_pack(pack, imp.build.clone(), &[MaxMana]));
     // JSON round-trip with Bonded enabled must add exact +265 Mana once (never double-adding +65%).
-    let mut bonded_rt: pobr_core::BuildSpec =
-        serde_json::from_str(&serde_json::to_string(&imp.build).unwrap()).unwrap();
+    let mut bonded_rt = common::json_roundtrip(&imp.build);
     bonded_rt.scenario.conditions.insert(ConditionKey::Bonded);
     let bonded_r = common::checked(common::eval_pack(pack, bonded_rt, &[MaxMana]));
     common::approx(bonded_r.metrics[&MaxMana] - base_r.metrics[&MaxMana], 265.);
@@ -1443,7 +1266,7 @@ fn wegame_runeseekers_call_legacy_and_empty_socket_effect_controls() {
       "skills": []
     }"#;
     let belt_imp = import_wegame_json(empty_belt_wg, pack, Some(zh), decoder).unwrap();
-    assert!(belt_imp.build.import_unsupported.is_empty());
+    common::assert_clean_import(&belt_imp.build);
     common::checked(common::eval_pack(pack, belt_imp.build, &[MaxLife]));
 
     // 3. Wrongly scaled +130% in runeMods for 1x Legacy fails closed with unverified_socket_grants.
@@ -1457,30 +1280,10 @@ fn wegame_runeseekers_call_legacy_and_empty_socket_effect_controls() {
 }
 
 #[test]
-fn wegame_1_0_ascendancies_slots_runic_ward_chakra_and_mages_legacy() {
+fn wegame_runic_ward_chakra_and_mages_legacy_follow_slot_grants() {
     let (pack, zh, decoder) = &*DATA;
 
-    // 1. Spirit Walker (Huntress) and Assassin (Shadow) resolve in both EN and zh-CN.
-    for (raw_name, exp_class, exp_asc) in [
-        ("Spirit Walker", "Huntress", "Spirit Walker"),
-        ("灵魂行者", "Huntress", "Spirit Walker"),
-        ("Assassin", "Shadow", "Assassin"),
-        ("刺客", "Shadow", "Assassin"),
-    ] {
-        let json = serde_json::json!({
-            "format": "wegame",
-            "version": 1,
-            "role": { "level": 90, "class_name": raw_name },
-            "equipments": [],
-            "talent_tree": { "hashes": [] },
-            "skills": []
-        });
-        let imp = import_wegame_json(&json.to_string(), pack, Some(zh), decoder).unwrap();
-        assert_eq!(imp.summary.class_name, exp_class);
-        assert_eq!(imp.summary.ascendancy_name, exp_asc);
-    }
-
-    // 2. Vaal Limbs (IncursionArm/Leg), AssassinCoins (gated on Prospero's Blade 1053),
+    // Vaal Limbs (IncursionArm/Leg), AssassinCoins (gated on Prospero's Blade 1053),
     //    Chakra runes (gated on Runic Meridians 39552), RunicRare/RunicUnique (frameType 13/14),
     //    Ward (properties.type == 54), and Mage's Legacy duplicate scaling.
     let make_build = |hashes: &[u32]| {
@@ -1665,7 +1468,6 @@ fn wegame_1_0_tree_jewel_sinister_rarity_radius_grants_and_noncombat_lines() {
 
     let unique_sinister = import_wegame_json(&make_sinister(3), pack, Some(zh), decoder).unwrap();
     let rep_unique = common::eval_pack(pack, unique_sinister.build, &[FireRes]);
-    assert!(!rep_unique.complete);
     common::assert_reason(&rep_unique, "invalid_sinister_jewel");
     common::approx(rep_unique.metrics[&FireRes], -60.);
 
@@ -1848,15 +1650,7 @@ fn wegame_1_0_tree_jewel_sinister_rarity_radius_grants_and_noncombat_lines() {
         "skills": []
     });
     let mov_imp = import_wegame_json(&mastery_ov.to_string(), pack, Some(zh), decoder).unwrap();
-    assert!(
-        mov_imp
-            .build
-            .import_unsupported
-            .iter()
-            .any(|u| u.reason == "unallocatable_passive"),
-        "{:?}",
-        mov_imp.build.import_unsupported
-    );
+    common::assert_import_issue(&mov_imp.build, "unallocatable_passive");
     assert!(
         mov_imp.build.packets.is_empty(),
         "decorative mastery skill_override must not emit fallback packets: {:?}",
@@ -1884,7 +1678,7 @@ fn wegame_tree_jewel_overrides_preserve_independent_rolls_and_keyword_identity()
     };
     let eval = |lines: &[&str]| {
         let imp = import("宝钻", lines);
-        assert!(imp.build.import_unsupported.is_empty());
+        common::assert_clean_import(&imp.build);
         common::checked(common::eval_pack(pack, imp.build, &[MaxLife])).metrics[&MaxLife]
     };
     let base_life = eval(&[]);
@@ -2089,14 +1883,31 @@ fn jewel_limits_enforce_unique_name_and_shared_historic_caps_fail_closed() {
             (sockets[1], vec![spectrum("gs2")]),
             (sockets[2], vec![spectrum("gs3")]),
         ],
-        ..Default::default()
+        ..common::physical(100.)
     };
+    common::add_stat(
+        &mut b_gs,
+        "blind",
+        "apply_blind_on_hit_while_ruby_sapphire_socketed",
+        1.,
+    );
     let three_gs = common::checked(common::eval_pack(pack, b_gs.clone(), &[MaxLife]));
-    b_gs.socketed_jewels
-        .push((sockets[3], vec![spectrum("gs4")]));
-    let four_gs = common::eval_pack(pack, b_gs, &[MaxLife]);
-    common::assert_reason(&four_gs, "jewel_limit_exceeded");
+    // The fourth jewel must not contribute its colour until a slot frees up.
+    let mut sapphire = spectrum("gs4");
+    sapphire.provenance.entity_id = "Metadata/Items/Jewels/JewelInt".into();
+    b_gs.socketed_jewels.push((sockets[3], vec![sapphire]));
+    let session = Session::open_with_pack(b_gs, pack.clone()).unwrap();
+    let four_gs = session.eval(&[MaxLife, BlindChance]);
+    common::assert_rejected_stat(&four_gs, "jewel_limit_exceeded", "Grand Spectrum");
     common::approx(four_gs.metrics[&MaxLife], three_gs.metrics[&MaxLife]);
+    common::approx(four_gs.metrics[&BlindChance], 0.);
+    let freed = session.eval_patched(
+        &[pobr_core::BuildPatch::RemoveJewel {
+            graph_id: sockets[0],
+        }],
+        &[BlindChance],
+    );
+    common::approx(common::checked(freed).metrics[&BlindChance], 1.);
 
     // 3. Shared Historic cap (limit 1): single Timeless Jewel carrying BOTH base ID and
     //    `local_is_alternate_tree_jewel` counts once, while Heroic Tragedy + Undying Hate fails closed.
@@ -2125,14 +1936,7 @@ fn jewel_limits_enforce_unique_name_and_shared_historic_caps_fail_closed() {
         .socketed_jewels
         .push((sockets[1], vec![undying_base_only]));
     let two_hist = common::eval_pack(pack, b_hist, &[MaxLife]);
-    common::assert_reason(&two_hist, "jewel_limit_exceeded");
-    assert!(
-        two_hist
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "jewel_limit_exceeded" && u.stat_id == "Historic")
-    );
+    common::assert_rejected_stat(&two_hist, "jewel_limit_exceeded", "Historic");
     common::approx(two_hist.metrics[&MaxLife], one_hist.metrics[&MaxLife]);
 
     // 4. WeGame import stacking two Timeless Jewels without `"Limited to: 1 Historic"` line.
@@ -2349,7 +2153,7 @@ fn track1_wegame_affinity_disambiguation_item_lines_and_preapplied_magnitudes() 
         import_wegame_json(&val.to_string(), pack, Some(cn), decoder).unwrap()
     };
 
-    // 1. Affinity disambiguation on untagged WeGame items:
+    // Affinity disambiguation on untagged WeGame items:
     //    - Standalone armour% + standalone chaos res + heist physical mod effect on Rare gear
     //      disambiguate Life (0 items), Armour (1 item), Physical (1 item), and Fire res count (0 items).
     //    - Corrupted Unique belt (`懦夫之遗`) `:enchant` `护甲提高 21%` resolves via gt=5 (`armour` tag).
@@ -2425,29 +2229,13 @@ fn track1_wegame_affinity_disambiguation_item_lines_and_preapplied_magnitudes() 
         ]
     }));
     assert_eq!(resolved_wg.summary.unmatched_item_lines, 0);
-    assert!(
-        resolved_wg.build.import_unsupported.is_empty(),
-        "{:?}",
-        resolved_wg.build.import_unsupported
-    );
+    common::assert_clean_import(&resolved_wg.build);
 
     // Attach Conqueror's Demand selections for Life (7 -> 0 items), Armour (9 -> 2 items: Boots + Belt enchant),
     // and Physical (5 -> 1 item: Boots heist physical enchant before consumption).
     let eval_choice = |choice: f64| {
         let mut b = resolved_wg.build.clone();
-        b.packets.push(pobr_core::SourcePacket {
-            instance_id: pobr_core::SourceInstanceId("conq_test".into()),
-            domain: pobr_core::SourceDomain::Item {
-                slot: pobr_core::SlotKind::Jewel,
-                is_local_section: false,
-            },
-            slots: vec![pobr_core::StatSlot {
-                stat_id: "unique_jewel_conquerors_demand_greater_affinity_selection".into(),
-                value: choice,
-                is_local: false,
-            }],
-            provenance: Default::default(),
-        });
+        b.packets.push(common::affinity_jewel("conq_test", choice));
         common::eval_pack(pack, b, &[MaxLife, FireRes, ColdRes, LightningRes])
     };
     let rep_life = common::checked(eval_choice(7.0));
@@ -2468,41 +2256,37 @@ fn track1_wegame_affinity_disambiguation_item_lines_and_preapplied_magnitudes() 
     common::approx(rep_armour.metrics[&MaxLife], expected_life);
     common::approx(rep_phys.metrics[&MaxLife], expected_life);
 
-    // Genuinely ambiguous Rare boots (`护甲提高 37%` + `+80 晕眩阈值`) and boots with an unmatched line
-    // both stay fail-closed with `ambiguous_affinity_tags`.
-    for (mods, choice) in [
-        (vec!["护甲提高 37%", "+80 晕眩阈值"], 9.0),
-        (vec!["护甲提高 37%", "未知合成词缀测试行"], 7.0),
-    ] {
-        let mut b = run_wg(serde_json::json!({
-            "format": "wegame",
-            "version": 1,
-            "role": { "level": 90, "class_name": "战士" },
-            "equipments": [{
-                "inventoryId": "Boots",
-                "baseType": "镶边胫甲",
-                "frameType": 2,
-                "explicitMods": mods
-            }]
-        }))
-        .build;
-        b.packets.push(pobr_core::SourcePacket {
-            instance_id: pobr_core::SourceInstanceId("conq_amb".into()),
-            domain: pobr_core::SourceDomain::Item {
-                slot: pobr_core::SlotKind::Jewel,
-                is_local_section: false,
-            },
-            slots: vec![pobr_core::StatSlot {
-                stat_id: "unique_jewel_conquerors_demand_greater_affinity_selection".into(),
-                value: choice,
-                is_local: false,
-            }],
-            provenance: Default::default(),
-        });
+    // Untagged rare gear can match multiple native modifiers even when every line decodes.
+    let check_rare = |id, slot, base, mods: [&str; 2], choice, unmatched| {
+        let mut doc = run_wg(serde_json::json!({
+            "format": "wegame", "version": 1, "role": { "level": 90, "class_name": "战士" },
+            "equipments": [{"inventoryId": slot, "baseType": base, "frameType": 2, "explicitMods": mods}]
+        }));
+        assert_eq!(doc.summary.unmatched_item_lines, unmatched);
+        doc.build.packets.push(common::affinity_jewel(id, choice));
         common::assert_reason(
-            &common::eval_pack(pack, b, &[MaxLife]),
+            &common::eval_pack(pack, doc.build, &[MaxLife]),
             "ambiguous_affinity_tags",
         );
+    };
+    for (line, choice, unmatched) in [("+80 晕眩阈值", 9., 0), ("未知合成词缀测试行", 7., 1)]
+    {
+        check_rare(
+            "conq_amb",
+            "Boots",
+            "镶边胫甲",
+            ["护甲提高 37%", line],
+            choice,
+            unmatched,
+        );
+    }
+    // MoreSpellDamageAndManaOnWeapon and AlloyAccuracyCritChanceHybrid can have zero tags.
+    for (base, mods, choice) in [
+        ("凋零法杖", ["法术伤害总增 17%", "+30 魔力上限"], 8.),
+        ("阔剑", ["+350 命中值", "暴击率提高 7%"], 12.),
+        ("阔剑", ["+350 命中值", "暴击率提高 7%"], 15.),
+    ] {
+        check_rare("conq_counterexample", "Weapon", base, mods, choice, 0);
     }
 
     // Synthetic or Unique packets carrying magnitude enchants MUST fail closed (never globally silenced).
@@ -2519,35 +2303,14 @@ fn track1_wegame_affinity_disambiguation_item_lines_and_preapplied_magnitudes() 
         ),
     ] {
         let mut b = pobr_core::BuildSpec::default();
-        b.packets.push(pobr_core::SourcePacket {
-            instance_id: pobr_core::SourceInstanceId(id.into()),
-            domain: pobr_core::SourceDomain::Item {
-                slot: pobr_core::SlotKind::Jewellery,
-                is_local_section: true,
-            },
-            slots: vec![pobr_core::StatSlot {
-                stat_id: stat_id.into(),
-                value: 25.0,
-                is_local: true,
-            }],
-            provenance: pobr_core::Provenance {
-                unique,
-                ..Default::default()
-            },
-        });
+        let mut roll = common::local_roll(id, pobr_core::SlotKind::Jewellery, stat_id, 25.);
+        roll.provenance.unique = unique;
+        b.packets.push(roll);
         let r = common::eval_pack(pack, b, &[MaxLife]);
-        assert!(!r.complete);
-        assert!(
-            r.coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.stat_id == stat_id),
-            "expected {stat_id} to fail closed: {:?}",
-            r.coverage_gate.unsupported
-        );
+        common::assert_rejected(&r, |u| u.stat_id == stat_id);
     }
 
-    // 2. Headhunter string-parameterized corruption mods, Passion of Aldur crafting marker, and
+    // Headhunter string-parameterized corruption mods, Passion of Aldur crafting marker, and
     //    unique body/gloves item-rarity-only synonym.
     let hh_and_aldur = run_wg(serde_json::json!({
         "format": "wegame",
@@ -2592,11 +2355,7 @@ fn track1_wegame_affinity_disambiguation_item_lines_and_preapplied_magnitudes() 
         ]
     }));
     assert_eq!(hh_and_aldur.summary.unmatched_item_lines, 0);
-    assert!(
-        hh_and_aldur.build.import_unsupported.is_empty(),
-        "{:?}",
-        hh_and_aldur.build.import_unsupported
-    );
+    common::assert_clean_import(&hh_and_aldur.build);
     let rep_hh = common::eval_pack(pack, hh_and_aldur.build, &[MaxLife]);
     assert!(
         rep_hh.coverage_gate.unsupported.is_empty(),
@@ -2612,181 +2371,72 @@ fn track1_wegame_affinity_disambiguation_item_lines_and_preapplied_magnitudes() 
             .count(),
         2
     );
+}
 
-    // 3. Fail-closed affinity counterexamples: untagged Rare Wand (`法术伤害总增` + `+魔力上限`,
-    //    overlapping zero-tag `MoreSpellDamageAndManaOnWeapon*`) and untagged Rare Sword
-    //    (`+命中值` + `暴击率提高`, overlapping zero-tag `AlloyAccuracyCritChanceHybrid1`) MUST
-    //    stay `ambiguous_affinity_tags` rather than failing open.
-    for (base_type, mods, choice) in [
-        ("凋零法杖", vec!["法术伤害总增 17%", "+30 魔力上限"], 8.0),
-        ("阔剑", vec!["+350 命中值", "暴击率提高 7%"], 12.0),
-        ("阔剑", vec!["+350 命中值", "暴击率提高 7%"], 15.0),
-    ] {
-        let mut doc = run_wg(serde_json::json!({
-            "format": "wegame",
-            "version": 1,
-            "role": { "level": 90, "class_name": "战士" },
-            "equipments": [{
-                "inventoryId": "Weapon",
-                "baseType": base_type,
-                "frameType": 2,
-                "explicitMods": mods
-            }]
-        }));
+#[test]
+fn wegame_jewel_runes_and_historic_overrides_respect_section_boundaries() {
+    let (pack, cn, decoder) = &*DATA;
+    let (slot, gid) = pack.jewel_slots[0];
+    let import = |mut share: serde_json::Value| {
+        share["format"] = "wegame".into();
+        share["version"] = 1.into();
+        share["role"] = serde_json::json!({"level":90, "class_name":"Warrior"});
+        import_wegame_json(&share.to_string(), pack, Some(cn), decoder).unwrap()
+    };
+    let tree = |jewel| {
+        serde_json::json!({
+            "talent_tree": { "hashes": [gid] },
+            "jewel_data": [{"socket_id": format!("PassiveJewel_{slot}"), "jewel": jewel}]
+        })
+    };
+    let ruby = serde_json::json!({
+        "baseType":"Ruby", "typeLine":"Ruby", "frameType":2,
+        "runeMods":["51% increased Effect of Prefixes"]
+    });
+    let gear = serde_json::json!({"equipments":[{
+        "inventoryId":"BodyArmour", "baseType":"Vile Robe", "frameType":2, "socketedItems":[ruby]
+    }]});
+    for parts in [gear, tree(ruby)] {
+        let doc = import(parts);
         assert_eq!(doc.summary.unmatched_item_lines, 0);
-        doc.build.packets.push(pobr_core::SourcePacket {
-            instance_id: pobr_core::SourceInstanceId("conq_counterexample".into()),
-            domain: pobr_core::SourceDomain::Item {
-                slot: pobr_core::SlotKind::Jewel,
-                is_local_section: false,
-            },
-            slots: vec![pobr_core::StatSlot {
-                stat_id: "unique_jewel_conquerors_demand_greater_affinity_selection".into(),
-                value: choice,
-                is_local: false,
-            }],
-            provenance: Default::default(),
+        let report = common::eval_pack(pack, doc.build, &[MaxLife]);
+        common::assert_rejected(&report, |u| {
+            u.reason == "unexecuted_mod_key" && u.instance_id.0.contains(":rune:")
         });
-        let rep = common::eval_pack(pack, doc.build, &[MaxLife]);
-        assert!(!rep.complete);
-        common::assert_reason(&rep, "ambiguous_affinity_tags");
     }
 
-    // 4. Jewel `runeMods` magnitude modifiers must preserve `:rune` provenance and remain
-    //    fail-closed (never silently consumed) on both gear-socketed and tree-socketed jewels.
-    let gear_jewel_rune = run_wg(serde_json::json!({
-        "format": "wegame",
-        "version": 1,
-        "role": { "level": 90, "class_name": "Warrior" },
-        "equipments": [{
-            "inventoryId": "BodyArmour",
-            "baseType": "Vile Robe",
-            "frameType": 2,
-            "socketedItems": [{
-                "baseType": "Ruby",
-                "typeLine": "Ruby",
-                "frameType": 2,
-                "runeMods": ["51% increased Effect of Prefixes"]
-            }]
-        }]
-    }));
-    assert_eq!(gear_jewel_rune.summary.unmatched_item_lines, 0);
-    let rep_gj = common::eval_pack(pack, gear_jewel_rune.build, &[MaxLife]);
-    assert!(!rep_gj.complete);
-    common::assert_reason(&rep_gj, "unexecuted_mod_key");
-
-    let (slot_idx, slot_gid) = pack.jewel_slots[0];
-    let tree_jewel_rune = run_wg(serde_json::json!({
-        "format": "wegame",
-        "version": 1,
-        "role": { "level": 90, "class_name": "Warrior" },
-        "talent_tree": { "hashes": [slot_gid] },
-        "jewel_data": [{
-            "socket_id": format!("PassiveJewel_{slot_idx}"),
-            "jewel": {
-                "baseType": "Ruby",
-                "typeLine": "Ruby",
-                "frameType": 2,
-                "runeMods": ["51% increased Effect of Prefixes"]
-            }
-        }]
-    }));
-    assert_eq!(tree_jewel_rune.summary.unmatched_item_lines, 0);
-    let rep_tj = common::eval_pack(pack, tree_jewel_rune.build, &[MaxLife]);
-    assert!(!rep_tj.complete);
-    common::assert_reason(&rep_tj, "unexecuted_mod_key");
-
-    // 5. Historic notable override validation & 2-slot jewel cap must hold across multiline entries
-    //    and across explicit/enchant sections (preserving raw `[Key|Display]` link validation).
-    let historic_multiline_cap = run_wg(serde_json::json!({
-        "format": "wegame",
-        "version": 1,
-        "role": { "level": 90, "class_name": "Warrior" },
-        "talent_tree": { "hashes": [slot_gid] },
-        "jewel_data": [{
-            "socket_id": format!("PassiveJewel_{slot_idx}"),
-            "jewel": {
-                "baseType": "Timeless Jewel",
-                "typeLine": "Timeless Jewel",
-                "frameType": 3,
-                "explicitMods": [
-                    "One Conquered Notable Passive Skill becomes Kingslayer\n",
-                    "One Conquered Notable Passive Skill becomes Kingslayer",
-                    "One Conquered Notable Passive Skill becomes Kingslayer"
-                ]
-            }
-        }]
-    }));
-    let historic_slots: Vec<&str> = historic_multiline_cap
-        .build
-        .socketed_jewels
-        .iter()
-        .flat_map(|(_, pkts)| pkts.iter())
-        .flat_map(|p| p.slots.iter())
-        .map(|s| s.stat_id.as_str())
-        .collect();
-    assert_eq!(
-        historic_slots,
-        vec![
-            "local_historic_jewel_override_1_conquored_notable_to_passive_hash_1",
-            "local_historic_jewel_override_1_conquored_notable_to_passive_hash_2",
-        ]
-    );
-    assert_eq!(
-        historic_multiline_cap.summary.unmatched_item_lines, 1,
-        "3rd historic override must fail closed even when 1st has trailing newline: {:?}",
-        historic_multiline_cap.build.import_unsupported
-    );
-
-    let historic_cross_section = run_wg(serde_json::json!({
-        "format": "wegame",
-        "version": 1,
-        "role": { "level": 90, "class_name": "Warrior" },
-        "talent_tree": { "hashes": [slot_gid] },
-        "jewel_data": [{
-            "socket_id": format!("PassiveJewel_{slot_idx}"),
-            "jewel": {
-                "baseType": "Timeless Jewel",
-                "typeLine": "Timeless Jewel",
-                "frameType": 3,
-                "explicitMods": [
-                    "One Conquered Notable Passive Skill becomes Kingslayer",
-                    "One Conquered Notable Passive Skill becomes Kingslayer"
-                ],
-                "enchantMods": [
-                    "One Conquered Notable Passive Skill becomes Kingslayer"
-                ]
-            }
-        }]
-    }));
-    assert_eq!(
-        historic_cross_section.summary.unmatched_item_lines, 1,
-        "3rd historic override across explicit+enchant sections must fail closed: {:?}",
-        historic_cross_section.build.import_unsupported
-    );
-
-    let historic_bad_link = run_wg(serde_json::json!({
-        "format": "wegame",
-        "version": 1,
-        "role": { "level": 90, "class_name": "Warrior" },
-        "talent_tree": { "hashes": [slot_gid] },
-        "jewel_data": [{
-            "socket_id": format!("PassiveJewel_{slot_idx}"),
-            "jewel": {
-                "baseType": "Timeless Jewel",
-                "typeLine": "Timeless Jewel",
-                "frameType": 3,
-                "explicitMods": [
-                    "One Conquered Notable Passive Skill becomes [bad|Kingslayer]\n"
-                ]
-            }
-        }]
-    }));
-    assert_eq!(
-        historic_bad_link.summary.unmatched_item_lines, 1,
-        "mismatched [bad|Kingslayer] link with trailing newline must fail closed: {:?}",
-        historic_bad_link.build.import_unsupported
-    );
+    // One two-slot limit applies across multiline entries, explicit mods and enchants.
+    let line = "One Conquered Notable Passive Skill becomes Kingslayer";
+    let multiline = format!("{line}\n");
+    let bad_link = "One Conquered Notable Passive Skill becomes [bad|Kingslayer]\n";
+    let overrides = [
+        "local_historic_jewel_override_1_conquored_notable_to_passive_hash_1",
+        "local_historic_jewel_override_1_conquored_notable_to_passive_hash_2",
+    ];
+    for (mods, enchants, expected) in [
+        (
+            vec![multiline.as_str(), line, line],
+            vec![],
+            overrides.as_slice(),
+        ),
+        (vec![line, line], vec![line], overrides.as_slice()),
+        (vec![bad_link], vec![], &[]),
+    ] {
+        let doc = import(tree(serde_json::json!({
+            "baseType":"Timeless Jewel", "typeLine":"Timeless Jewel", "frameType":3,
+            "explicitMods":mods, "enchantMods":enchants
+        })));
+        assert_eq!(doc.summary.unmatched_item_lines, 1, "{mods:?} {enchants:?}");
+        let slots: Vec<_> = doc
+            .build
+            .socketed_jewels
+            .iter()
+            .flat_map(|(_, packets)| packets)
+            .flat_map(|p| &p.slots)
+            .map(|s| s.stat_id.as_str())
+            .collect();
+        assert_eq!(slots, expected, "{mods:?} {enchants:?}");
+    }
 }
 
 #[test]
@@ -2811,15 +2461,15 @@ fn rev8_unique_affinity_disambiguation_and_localized_jewel_limits() {
     //    verify Catalyst/Sanctified rolls are not hard-rejected) and NO `Cannot be Chilled`
     //    disambiguate cleanly to `cold | resistance`, while adding `Cannot be Chilled` reintroduces
     //    the zero-tag 2-stat unique mod and stays fail-closed `ambiguous_affinity_tags`.
-    let cold_choice = *pack
-        .affinities
-        .choices
-        .get("unique_jewel_conquerors_demand_greater_affinity_selection")
-        .and_then(|m| {
-            let cold = *pack.affinities.tags.get("cold")?;
-            m.iter().find_map(|(k, g)| (g.tag == cold).then_some(k))
-        })
-        .expect("cold greater affinity choice");
+    let affinity = |name| {
+        let tag = pack.affinities.tags[name];
+        let choices = &pack.affinities.choices[common::GREATER_AFFINITY];
+        let (&id, _) = choices
+            .iter()
+            .find(|(_, grant)| grant.tag == tag)
+            .expect("greater affinity choice");
+        f64::from(id)
+    };
     let eval_unique_gloves = |mods: Vec<&str>| {
         let mut doc = run_wg(serde_json::json!({
             "format": "wegame",
@@ -2833,48 +2483,20 @@ fn rev8_unique_affinity_disambiguation_and_localized_jewel_limits() {
             }]
         }));
         assert_eq!(doc.summary.unmatched_item_lines, 0);
-        doc.build.packets.push(pobr_core::SourcePacket {
-            instance_id: pobr_core::SourceInstanceId("rev8_unique_affinity_probe".into()),
-            domain: pobr_core::SourceDomain::Item {
-                slot: pobr_core::SlotKind::Jewel,
-                is_local_section: false,
-            },
-            slots: vec![pobr_core::StatSlot {
-                stat_id: "unique_jewel_conquerors_demand_greater_affinity_selection".into(),
-                value: f64::from(cold_choice),
-                is_local: false,
-            }],
-            provenance: Default::default(),
-        });
+        doc.build.packets.push(common::affinity_jewel(
+            "rev8_unique_affinity_probe",
+            affinity("cold"),
+        ));
         common::eval_pack(pack, doc.build, &[MaxLife, ColdRes])
     };
     let clean = eval_unique_gloves(vec!["[Resistances|冰霜抗性] +45%"]);
-    assert!(
-        clean
-            .coverage_gate
-            .unsupported
-            .iter()
-            .all(|u| u.reason != "ambiguous_affinity_tags"),
-        "expected unique cold res without cannot-be-chilled to disambiguate: {:?}",
-        clean.coverage_gate.unsupported
-    );
+    common::assert_no_reason(&clean, "ambiguous_affinity_tags");
     let colliding = eval_unique_gloves(vec!["[Resistances|冰霜抗性] +35%", "无法被[Chill|冰缓]"]);
-    assert!(!colliding.complete);
     common::assert_reason(&colliding, "ambiguous_affinity_tags");
 
     // 1b. Base implicit packets emitted from `pack.mods` (e.g. Charged Dirk's hidden lightning
     //     conversion implicit with `affinity_tags = 0`) carry exact `mod_tags` instead of
     //     falling back to the cross-base ambiguous bounds of `local_weapon_implicit_hidden_*`.
-    let lightning_choice = *pack
-        .affinities
-        .choices
-        .get("unique_jewel_conquerors_demand_greater_affinity_selection")
-        .and_then(|m| {
-            let lightning = *pack.affinities.tags.get("lightning")?;
-            m.iter()
-                .find_map(|(k, g)| (g.tag == lightning).then_some(k))
-        })
-        .expect("lightning greater affinity choice");
     let mut dirk = run_wg(serde_json::json!({
         "format": "wegame",
         "version": 1,
@@ -2886,29 +2508,12 @@ fn rev8_unique_affinity_disambiguation_and_localized_jewel_limits() {
             "implicitMods": ["使用此[MartialWeapon|武器]施加的[Impale|穿刺]为[ElectrifiedImpale|电化]穿刺"]
         }]
     }));
-    dirk.build.packets.push(pobr_core::SourcePacket {
-        instance_id: pobr_core::SourceInstanceId("rev8_dirk_affinity_probe".into()),
-        domain: pobr_core::SourceDomain::Item {
-            slot: pobr_core::SlotKind::Jewel,
-            is_local_section: false,
-        },
-        slots: vec![pobr_core::StatSlot {
-            stat_id: "unique_jewel_conquerors_demand_greater_affinity_selection".into(),
-            value: f64::from(lightning_choice),
-            is_local: false,
-        }],
-        provenance: Default::default(),
-    });
+    dirk.build.packets.push(common::affinity_jewel(
+        "rev8_dirk_affinity_probe",
+        affinity("lightning"),
+    ));
     let dirk_rep = common::eval_pack(pack, dirk.build, &[MaxLife]);
-    assert!(
-        dirk_rep
-            .coverage_gate
-            .unsupported
-            .iter()
-            .all(|u| u.reason != "ambiguous_affinity_tags"),
-        "expected Charged Dirk hidden base implicit to resolve exact affinity_tags: {:?}",
-        dirk_rep.coverage_gate.unsupported
-    );
+    common::assert_no_reason(&dirk_rep, "ambiguous_affinity_tags");
 
     // 2. Chinese WeGame localized unique jewel names (`可控变形` -> `Controlled Metamorphosis`)
     //    enforce `pack.jewel_limits` both via `decoder` and via direct `zh_cn` fallback.
@@ -2945,7 +2550,6 @@ fn rev8_unique_affinity_disambiguation_and_localized_jewel_limits() {
     for decoder in [dec, &en_only_dec] {
         let imp = import_wegame_json(&dup_cn_jewels, pack, Some(zh), decoder).unwrap();
         let rep = common::eval_pack(pack, imp.build, &[MaxLife]);
-        assert!(!rep.complete);
         common::assert_reason(&rep, "jewel_limit_exceeded");
     }
 
@@ -2971,7 +2575,6 @@ Diamond</Item>
     let code = pobr_core::build_export::encode_pob_xml(&xml).unwrap();
     let imp_xml = pobr_core::import_build_code(&code, Some(pack), Some(&multi_dec)).unwrap();
     let rep_xml = common::eval_pack(pack, imp_xml.build, &[MaxLife]);
-    assert!(!rep_xml.complete);
     common::assert_reason(&rep_xml, "jewel_limit_exceeded");
 }
 

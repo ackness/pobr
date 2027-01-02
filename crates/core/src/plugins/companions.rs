@@ -128,14 +128,9 @@ impl CompanionPack {
                 req.matches(TagMask::LIFE, TagMask::NONE)
                     && (Self::ACTOR | TagMask::LIFE).matches(req, exc)
             }
-            (K::OnHitChance, AggMode::Base) => [
-                TagMask::WITHER,
-                TagMask::MAIM,
-                TagMask::BLIND,
-                TagMask::KNOCKBACK,
-            ]
-            .into_iter()
-            .any(|kind| (actor_ctx | kind).matches(req, exc)),
+            (K::OnHitChance, AggMode::Base) => crate::rules::dsl::MINION_HIT_CHANCES
+                .iter()
+                .any(|&(kind, _)| (actor_ctx | kind).matches(req, exc)),
             (K::AilmentChance, AggMode::Base | AggMode::Inc | AggMode::More) => {
                 (actor_ctx | TagMask::POISON.ailment_ctx()).matches(req, exc)
             }

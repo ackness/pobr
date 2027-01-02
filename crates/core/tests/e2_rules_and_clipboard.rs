@@ -290,9 +290,10 @@ fn multiline_mods_use_complete_native_branches_and_keep_the_next_roll() {
         assert_eq!(last.slots[0].value, 9.);
     }
     let broken_divider = overgrown_raw.replace("\n\n", "\n--------\n");
+    let rows = read(&broken_divider);
+    assert_eq!(rows.len(), 5);
     assert!(
-        read(&broken_divider)
-            .iter()
+        rows.iter()
             .all(|r| matches!(r, LineDecode::Unmatched { .. }))
     );
 
@@ -354,11 +355,7 @@ fn multiline_mods_use_complete_native_branches_and_keep_the_next_roll() {
         .unwrap()
     };
     let ok_xml = import_xml(&format!("Bonded:\n{overgrown_raw}\n+9 to maximum Life"));
-    assert!(
-        ok_xml.build.import_unsupported.is_empty(),
-        "{:?}",
-        ok_xml.build.import_unsupported
-    );
+    common::assert_clean_import(&ok_xml.build);
     assert!(
         ok_xml
             .build
@@ -553,25 +550,24 @@ fn local_attack_chain_chance_is_self_item_and_isolated_per_hand() {
     common::approx(r_both.skill_use["off_hand_chain_chance_pct"], 35.);
 }
 
+fn import_slot(class: &str, slot: &str, raw: &str) -> pobr_core::ImportedBuild {
+    let xml = format!(
+        r#"<PathOfBuilding2><Build level="90" className="{class}"/><Tree activeSpec="1"><Spec treeVersion="0_1" nodes=""/></Tree><Items activeItemSet="1"><Item id="1">{raw}</Item><ItemSet id="1"><Slot name="{slot}" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#
+    );
+    let code = pobr_core::build_export::encode_pob_xml(&xml).unwrap();
+    pobr_core::import_build_code(&code, Some(&load_pack()), Some(&DECODER)).unwrap()
+}
+
 #[test]
 fn fox_idol_pob_and_web_paths_reject_forged_idol_bonded_and_excess_markers() {
-    use pobr_core::{
-        Augments, BuildSpec, MetricId::*, Provenance, SourceDomain, SourcePacket,
-        build_export::encode_pob_xml, import_build_code,
-    };
+    use pobr_core::{Augments, MetricId::*, build_export::encode_pob_xml, import_build_code};
 
     let pack = load_pack();
     let decoder = &*DECODER;
     const VILE_ROBE: &str = "Metadata/Items/Armours/BodyArmours/FourBodyInt3Endgame";
     const NON_FOX: &str = "local_non_fox_idols_gain_additional_socketable_mods";
 
-    let import_chest = |raw: &str| {
-        let xml = format!(
-            r#"<PathOfBuilding2><Build level="90" className="Witch"/><Tree activeSpec="1"><Spec treeVersion="0_1" nodes=""/></Tree><Items activeItemSet="1"><Item id="1">{raw}</Item><ItemSet id="1"><Slot name="Body Armour" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#
-        );
-        let code = encode_pob_xml(&xml).unwrap();
-        import_build_code(&code, Some(&pack), Some(decoder)).unwrap()
-    };
+    let import_chest = |raw: &str| import_slot("Witch", "Body Armour", raw);
 
     // 1. PoB Build Code: 1x Fox Idol with 2x NON_FOX_IDOLS lines (no control stat) must fail closed.
     let dup_pob = "Rarity: RARE\nBad Fox Robe\nVile Robe\nEnergy Shield: 500\nSockets: S\nRune: Fox Idol\nImplicits: 2\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\n+50 to maximum Energy Shield";
@@ -582,7 +578,7 @@ fn fox_idol_pob_and_web_paths_reject_forged_idol_bonded_and_excess_markers() {
     // 2. PoB Build Code: 2x Fox Idol + 2x NON_FOX_IDOLS (no control stat) normalizes cleanly.
     let twin_pob = "Rarity: RARE\nTwin Fox Robe\nVile Robe\nEnergy Shield: 500\nSockets: S S\nRune: Fox Idol\nRune: Fox Idol\nImplicits: 2\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\n+50 to maximum Energy Shield";
     let twin_imp = import_chest(twin_pob);
-    assert!(twin_imp.build.import_unsupported.is_empty());
+    common::assert_clean_import(&twin_imp.build);
     common::checked(common::eval_pack(&pack, twin_imp.build, &[MaxEs]));
 
     // 3. PoB Build Code: valid Fox Idol + Hawk Idol round-trips through JSON with +12% ColdRes.
@@ -594,8 +590,7 @@ fn fox_idol_pob_and_web_paths_reject_forged_idol_bonded_and_excess_markers() {
         &[ColdRes],
     ));
     common::approx(r_valid.metrics[&ColdRes], -60. + 12.);
-    let rt_build: BuildSpec =
-        serde_json::from_str(&serde_json::to_string(&valid_imp.build).unwrap()).unwrap();
+    let rt_build = common::json_roundtrip(&valid_imp.build);
     let r_rt = common::checked(common::eval_pack(&pack, rt_build, &[ColdRes]));
     common::approx(r_rt.metrics[&ColdRes], -60. + 12.);
 
@@ -603,72 +598,26 @@ fn fox_idol_pob_and_web_paths_reject_forged_idol_bonded_and_excess_markers() {
     //    and 1x Fox Idol + 2x NON_FOX_IDOLS without control stats also fails closed.
     let forged_aug: Augments =
         serde_json::from_str(r#"{"names":["Hawk Idol"],"idol_bonded":true}"#).unwrap();
-    let forged_web = BuildSpec {
-        equipped_bases: vec![(SlotKind::Armour, VILE_ROBE.into())],
-        skip_base_implicits: true,
-        packets: vec![SourcePacket {
-            domain: SourceDomain::Clipboard {
-                locale: LocaleCode::En,
-                slot: SlotKind::Armour,
-            },
-            provenance: Provenance {
-                entity_id: VILE_ROBE.into(),
-                augments: Some(Box::new(forged_aug)),
-                ..Default::default()
-            },
-            ..common::item_pkt(
-                "ui_slot:bodyarmour",
-                SlotKind::Armour,
-                &[("deflection_rating_+%", 10., false)],
-            )
-        }],
-        ..Default::default()
+    let robe = |augments, stats: &[(&str, f64, bool)], runes: &[(&str, f64, bool)]| {
+        common::socketed_item(
+            "ui_slot:bodyarmour",
+            SlotKind::Armour,
+            VILE_ROBE,
+            augments,
+            stats,
+            runes,
+        )
     };
+    let deflection = [("deflection_rating_+%", 10., false)];
+    let shield = [("base_maximum_energy_shield", 50., false)];
+    let forged_web = robe(forged_aug, &deflection, &[]);
     let r_forged = common::eval_pack(&pack, forged_web, &[ColdRes]);
     common::assert_reason(&r_forged, "unverified_socket_grants");
     common::approx(r_forged.metrics[&ColdRes], 0.);
 
     let mut fox_aug = Augments::default();
     fox_aug.names = vec!["Fox Idol".into()];
-    let dup_web = BuildSpec {
-        equipped_bases: vec![(SlotKind::Armour, VILE_ROBE.into())],
-        skip_base_implicits: true,
-        packets: vec![
-            SourcePacket {
-                domain: SourceDomain::Clipboard {
-                    locale: LocaleCode::En,
-                    slot: SlotKind::Armour,
-                },
-                provenance: Provenance {
-                    entity_id: VILE_ROBE.into(),
-                    augments: Some(Box::new(fox_aug)),
-                    ..Default::default()
-                },
-                ..common::item_pkt(
-                    "ui_slot:bodyarmour",
-                    SlotKind::Armour,
-                    &[("base_maximum_energy_shield", 50., false)],
-                )
-            },
-            SourcePacket {
-                domain: SourceDomain::Clipboard {
-                    locale: LocaleCode::En,
-                    slot: SlotKind::Armour,
-                },
-                provenance: Provenance {
-                    entity_id: VILE_ROBE.into(),
-                    mod_tags: Some("".into()),
-                    ..Default::default()
-                },
-                ..common::item_pkt(
-                    "ui_slot:bodyarmour_rune",
-                    SlotKind::Armour,
-                    &[(NON_FOX, 1., true), (NON_FOX, 1., true)],
-                )
-            },
-        ],
-        ..Default::default()
-    };
+    let dup_web = robe(fox_aug, &shield, &[(NON_FOX, 1., true); 2]);
     let r_dup_web = common::eval_pack(&pack, dup_web, &[MaxEs]);
     common::assert_reason(&r_dup_web, "unverified_socket_grants");
 
@@ -676,54 +625,14 @@ fn fox_idol_pob_and_web_paths_reject_forged_idol_bonded_and_excess_markers() {
     //    and `ui_slot:bodyarmour_rune` fails closed with `unverified_socket_grants` (never doubling ColdRes).
     let norm_fox_hawk: Augments =
         serde_json::from_str(r#"{"names":["Fox Idol","Hawk Idol"],"idol_bonded":true}"#).unwrap();
-    let single_norm_web = BuildSpec {
-        equipped_bases: vec![(SlotKind::Armour, VILE_ROBE.into())],
-        skip_base_implicits: true,
-        packets: vec![
-            SourcePacket {
-                domain: SourceDomain::Clipboard {
-                    locale: LocaleCode::En,
-                    slot: SlotKind::Armour,
-                },
-                provenance: Provenance {
-                    entity_id: VILE_ROBE.into(),
-                    augments: Some(Box::new(norm_fox_hawk.clone())),
-                    ..Default::default()
-                },
-                ..common::item_pkt(
-                    "ui_slot:bodyarmour",
-                    SlotKind::Armour,
-                    &[("base_maximum_energy_shield", 50., false)],
-                )
-            },
-            SourcePacket {
-                domain: SourceDomain::Clipboard {
-                    locale: LocaleCode::En,
-                    slot: SlotKind::Armour,
-                },
-                provenance: Provenance {
-                    entity_id: VILE_ROBE.into(),
-                    mod_tags: Some("".into()),
-                    ..Default::default()
-                },
-                ..common::item_pkt(
-                    "ui_slot:bodyarmour_rune",
-                    SlotKind::Armour,
-                    &[("deflection_rating_+%", 10., false)],
-                )
-            },
-        ],
-        ..Default::default()
-    };
-    let single_rt: BuildSpec =
-        serde_json::from_str(&serde_json::to_string(&single_norm_web).unwrap()).unwrap();
+    let single_norm_web = robe(norm_fox_hawk.clone(), &shield, &deflection);
+    let single_rt = common::json_roundtrip(&single_norm_web);
     let r_single_norm = common::checked(common::eval_pack(&pack, single_rt, &[ColdRes]));
     common::approx(r_single_norm.metrics[&ColdRes], 12.);
 
     let mut dup_norm_web = single_norm_web;
     dup_norm_web.packets[1].provenance.augments = Some(Box::new(norm_fox_hawk));
     let r_dup_norm = common::eval_pack(&pack, dup_norm_web, &[ColdRes]);
-    assert!(!r_dup_norm.complete);
     common::assert_reason(&r_dup_norm, "unverified_socket_grants");
     common::approx(r_dup_norm.metrics[&ColdRes], 0.);
 
@@ -736,57 +645,29 @@ fn fox_idol_pob_and_web_paths_reject_forged_idol_bonded_and_excess_markers() {
         r#"{"names":["Soul Core of Azcapa"],"soul_core_as_well":"gloves"}"#,
     ] {
         let forged_sceptre_aug: Augments = serde_json::from_str(forged_json).unwrap();
-        let sceptre_forged = BuildSpec {
-            equipped_bases: vec![(SlotKind::WeaponMain, OMEN_SCEPTRE.into())],
-            skip_base_implicits: true,
-            packets: vec![SourcePacket {
-                domain: SourceDomain::Clipboard {
-                    locale: LocaleCode::En,
-                    slot: SlotKind::WeaponMain,
-                },
-                provenance: Provenance {
-                    entity_id: OMEN_SCEPTRE.into(),
-                    augments: Some(Box::new(forged_sceptre_aug)),
-                    ..Default::default()
-                },
-                ..common::item_pkt(
-                    "ui_slot:weapon1",
-                    SlotKind::WeaponMain,
-                    &[("base_spirit", 100., false)],
-                )
-            }],
-            ..Default::default()
-        };
+        let sceptre_forged = common::socketed_item(
+            "ui_slot:weapon1",
+            SlotKind::WeaponMain,
+            OMEN_SCEPTRE,
+            forged_sceptre_aug,
+            &[("base_spirit", 100., false)],
+            &[],
+        );
         let r_sceptre_forged = common::eval_pack(&pack, sceptre_forged, &[ColdRes]);
-        assert!(!r_sceptre_forged.complete);
         common::assert_reason(&r_sceptre_forged, "unverified_socket_grants");
         common::approx(r_sceptre_forged.metrics[&ColdRes], 0.);
     }
 
     let spl_pob = "Rarity: UNIQUE\nAtziri's Splendour\nSacrificial Regalia\nArmour: 300\nEvasion: 300\nEnergy Shield: 700\nSockets: S S\nRune: Soul Core of Azcapa\nRune: Soul Core of Azcapa\nImplicits: 1\n{enchant}{rune}20% increased Quantity of Gold Dropped by Slain Enemies\nThis item gains bonuses from Socketed Soul Cores as though it was also Gloves";
     let spl_imp = import_chest(spl_pob);
-    assert!(spl_imp.build.import_unsupported.is_empty());
-    let spl_rt: BuildSpec =
-        serde_json::from_str(&serde_json::to_string(&spl_imp.build).unwrap()).unwrap();
+    common::assert_clean_import(&spl_imp.build);
+    let spl_rt = common::json_roundtrip(&spl_imp.build);
     common::checked(common::eval_pack(&pack, spl_rt, &[MaxEs]));
 
     let bor_pob = "Rarity: UNIQUE\nThe Bringer of Rain\nDecorated Helm\nArmour: 600\nEvasion: 600\nSockets: S S\nRune: Fox Idol\nRune: Hawk Idol\nImplicits: 4\n{enchant}{rune}10% increased Deflection Rating\n{enchant}{rune}Bonded: +5% to Quality of all Skills\n{enchant}{rune}Bonded: +12% to Cold Resistance\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\nCan't use Body Armour\nThis item gains bonuses from Socketed Items as though it was a Body Armour";
-    let bor_xml = format!(
-        r#"<PathOfBuilding2><Build level="90" className="Warrior"/><Tree activeSpec="1"><Spec treeVersion="0_1" nodes=""/></Tree><Items activeItemSet="1"><Item id="1">{bor_pob}</Item><ItemSet id="1"><Slot name="Helmet" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#
-    );
-    let bor_imp = import_build_code(
-        &encode_pob_xml(&bor_xml).unwrap(),
-        Some(&pack),
-        Some(decoder),
-    )
-    .unwrap();
-    assert!(
-        bor_imp.build.import_unsupported.is_empty(),
-        "{:?}",
-        bor_imp.build.import_unsupported
-    );
-    let bor_rt: BuildSpec =
-        serde_json::from_str(&serde_json::to_string(&bor_imp.build).unwrap()).unwrap();
+    let bor_imp = import_slot("Warrior", "Helmet", bor_pob);
+    common::assert_clean_import(&bor_imp.build);
+    let bor_rt = common::json_roundtrip(&bor_imp.build);
     let r_bor = common::checked(common::eval_pack(&pack, bor_rt, &[ColdRes]));
     common::approx(r_bor.metrics[&ColdRes], -60. + 12.);
 
@@ -794,15 +675,7 @@ fn fox_idol_pob_and_web_paths_reject_forged_idol_bonded_and_excess_markers() {
     //    time before mutating socketed rune values.
     let forged_pob = "Rarity: RARE\nForged Robe\nVile Robe\nEnergy Shield: 500\nSockets: S\nRune: Soul Core of Azcapa\nImplicits: 1\n{enchant}{rune}10% increased Quantity of Gold Dropped by Slain Enemies\n100% increased effect of Socketed Augment Items\nThis item gains bonuses from Socketed Soul Cores as though it was also Gloves";
     let forged_imp = import_chest(forged_pob);
-    assert!(
-        forged_imp
-            .build
-            .import_unsupported
-            .iter()
-            .any(|u| u.reason == "unverified_socket_grants"),
-        "{:?}",
-        forged_imp.build.import_unsupported
-    );
+    common::assert_import_issue(&forged_imp.build, "unverified_socket_grants");
     let gold_slot = forged_imp
         .build
         .packets
@@ -814,52 +687,16 @@ fn fox_idol_pob_and_web_paths_reject_forged_idol_bonded_and_excess_markers() {
 
     // 8. Cross-source duplicate chest augments (`import_item_*` + `ui_slot:bodyarmour`) fail closed
     //    without granting or doubling Fox + Hawk ColdRes (`ColdRes` stays -60%).
-    let mut mixed_chest_build = valid_imp.build.clone();
-    let mixed_fox_hawk: Augments =
-        serde_json::from_str(r#"{"names":["Fox Idol","Hawk Idol"],"idol_bonded":true}"#).unwrap();
-    mixed_chest_build.packets.push(SourcePacket {
-        domain: SourceDomain::Clipboard {
-            locale: LocaleCode::En,
-            slot: SlotKind::Armour,
-        },
-        provenance: Provenance {
-            entity_id: VILE_ROBE.into(),
-            augments: Some(Box::new(mixed_fox_hawk)),
-            mod_tags: Some("".into()),
-            ..Default::default()
-        },
-        ..common::item_pkt("ui_slot:bodyarmour", SlotKind::Armour, &[])
-    });
-    let r_mixed_chest = common::eval_pack(&pack, mixed_chest_build, &[ColdRes]);
-    assert!(!r_mixed_chest.complete);
-    common::assert_reason(&r_mixed_chest, "unverified_socket_grants");
-    common::approx(r_mixed_chest.metrics[&ColdRes], -60.);
+    common::assert_duplicate_idols(&pack, valid_imp.build);
 
     // 9. Missing rarity (`unique: None`) rejects unique-only redirects on `Decorated Helm` and
     //    `Sacrificial Regalia` (`ColdRes` stays -60%), whereas all-consumed empty-marker unique
     //    `The Bringer of Rain` preserves `unique: Some(true)` and passes across JSON round-trip.
     const DECORATED_HELM: &str = "Metadata/Items/Armours/Helmets/FourHelmetStrDex7";
     let bor_no_rarity = "The Bringer of Rain\nDecorated Helm\nArmour: 600\nEvasion: 600\nSockets: S S\nRune: Fox Idol\nRune: Hawk Idol\nImplicits: 4\n{enchant}{rune}10% increased Deflection Rating\n{enchant}{rune}Bonded: +5% to Quality of all Skills\n{enchant}{rune}Bonded: +12% to Cold Resistance\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\nThis item gains bonuses from Socketed Items as though it was a Body Armour";
-    let bor_no_rarity_xml = format!(
-        r#"<PathOfBuilding2><Build level="90" className="Warrior"/><Tree activeSpec="1"><Spec treeVersion="0_1" nodes=""/></Tree><Items activeItemSet="1"><Item id="1">{bor_no_rarity}</Item><ItemSet id="1"><Slot name="Helmet" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#
-    );
-    let bor_no_rarity_imp = import_build_code(
-        &encode_pob_xml(&bor_no_rarity_xml).unwrap(),
-        Some(&pack),
-        Some(decoder),
-    )
-    .unwrap();
-    assert!(
-        bor_no_rarity_imp
-            .build
-            .import_unsupported
-            .iter()
-            .any(|u| u.reason == "unverified_socket_grants"),
-        "{:?}",
-        bor_no_rarity_imp.build.import_unsupported
-    );
+    let bor_no_rarity_imp = import_slot("Warrior", "Helmet", bor_no_rarity);
+    common::assert_import_issue(&bor_no_rarity_imp.build, "unverified_socket_grants");
     let r_bor_no_rarity = common::eval_pack(&pack, bor_no_rarity_imp.build, &[ColdRes]);
-    assert!(!r_bor_no_rarity.complete);
     common::assert_reason(&r_bor_no_rarity, "unverified_socket_grants");
     common::approx(r_bor_no_rarity.metrics[&ColdRes], -60.);
 
@@ -870,21 +707,12 @@ fn fox_idol_pob_and_web_paths_reject_forged_idol_bonded_and_excess_markers() {
         }
     }
     let r_bor_stripped = common::eval_pack(&pack, bor_stripped_unique, &[ColdRes]);
-    assert!(!r_bor_stripped.complete);
     common::assert_reason(&r_bor_stripped, "unverified_socket_grants");
     common::approx(r_bor_stripped.metrics[&ColdRes], -60.);
 
     let bor_all_consumed = "Rarity: UNIQUE\nThe Bringer of Rain\nDecorated Helm\nArmour: 600\nEvasion: 600\nSockets: S\nRune: Fox Idol\nImplicits: 2\n{enchant}{rune}Bonded: +5% to Quality of all Skills\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\nThis item gains bonuses from Socketed Items as though it was a Body Armour";
-    let bor_all_consumed_xml = format!(
-        r#"<PathOfBuilding2><Build level="90" className="Warrior"/><Tree activeSpec="1"><Spec treeVersion="0_1" nodes=""/></Tree><Items activeItemSet="1"><Item id="1">{bor_all_consumed}</Item><ItemSet id="1"><Slot name="Helmet" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#
-    );
-    let bor_empty_imp = import_build_code(
-        &encode_pob_xml(&bor_all_consumed_xml).unwrap(),
-        Some(&pack),
-        Some(decoder),
-    )
-    .unwrap();
-    assert!(bor_empty_imp.build.import_unsupported.is_empty());
+    let bor_empty_imp = import_slot("Warrior", "Helmet", bor_all_consumed);
+    common::assert_clean_import(&bor_empty_imp.build);
     let bor_marker = bor_empty_imp
         .build
         .packets
@@ -893,8 +721,7 @@ fn fox_idol_pob_and_web_paths_reject_forged_idol_bonded_and_excess_markers() {
         .expect("empty augment marker preserved");
     assert!(bor_marker.slots.is_empty());
     assert_eq!(bor_marker.provenance.unique, Some(true));
-    let bor_empty_rt: BuildSpec =
-        serde_json::from_str(&serde_json::to_string(&bor_empty_imp.build).unwrap()).unwrap();
+    let bor_empty_rt = common::json_roundtrip(&bor_empty_imp.build);
     common::checked(common::eval_pack(&pack, bor_empty_rt, &[ColdRes]));
 
     // 10. Legitimate twin Grasping Rings (`ring: Some(1)` and `Some(2)`) and dual-wield same-base
@@ -911,11 +738,7 @@ fn fox_idol_pob_and_web_paths_reject_forged_idol_bonded_and_excess_markers() {
         Some(decoder),
     )
     .unwrap();
-    assert!(
-        twin_valid.build.import_unsupported.is_empty(),
-        "{:?}",
-        twin_valid.build.import_unsupported
-    );
+    common::assert_clean_import(&twin_valid.build);
     let r_twin_valid = common::checked(common::eval_pack(
         &pack,
         twin_valid.build.clone(),
@@ -933,48 +756,37 @@ fn fox_idol_pob_and_web_paths_reject_forged_idol_bonded_and_excess_markers() {
         .unwrap();
     one_ring_base.equipped_bases.remove(ring_pos);
     let r_one_ring = common::eval_pack(&pack, one_ring_base, &[ColdRes]);
-    assert!(!r_one_ring.complete);
     common::assert_reason(&r_one_ring, "unverified_socket_grants");
 }
 
 #[test]
 fn non_sceptre_weapon_clipboard_spirit_and_socket_scaling_resolve_while_native_and_orphan_fail_closed()
  {
-    use pobr_core::{
-        Augments, BuildSpec, MetricId::*, Provenance, SourceDomain, SourcePacket,
-        build_export::encode_pob_xml, import_build_code,
-    };
+    use pobr_core::{Augments, BuildSpec, MetricId::*};
 
     let pack = load_pack();
-    let decoder = &*DECODER;
     const GIANT_MAUL: &str = "Metadata/Items/Weapons/TwoHandWeapons/TwoHandMaces/FourTwoHandMace13";
     const STRIKING_SPEAR: &str = "Metadata/Items/Weapons/OneHandWeapons/OneHandSpears/FourSpear12";
 
-    let import_weapon = |raw: &str| {
-        let xml = format!(
-            r#"<PathOfBuilding2><Build level="90" className="Warrior"/><Tree activeSpec="1"><Spec treeVersion="0_1" nodes=""/></Tree><Items activeItemSet="1"><Item id="1">{raw}</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#
-        );
-        let code = encode_pob_xml(&xml).unwrap();
-        import_build_code(&code, Some(&pack), Some(decoder)).unwrap()
-    };
+    let import_weapon = |raw: &str| import_slot("Warrior", "Weapon 1", raw);
 
     // 1. Striking Spear implicit `+20 to Spirit` resolves globally via equipped non-sceptre weapon.
     let spear_raw = "Rarity: RARE\nDoom Edge\nStriking Spear\nImplicits: 2\n+20 to Spirit\nGrants Skill: Spear Throw\n+10 to Strength";
     let spear_imp = import_weapon(spear_raw);
-    assert!(spear_imp.build.import_unsupported.is_empty());
+    common::assert_clean_import(&spear_imp.build);
     common::assert_pack_values(&pack, spear_imp.build, [(Spirit, 20.)]);
 
     // 2. Anima Quarterstaff implicit `10% increased Spirit` scales global Spirit.
     let qstaff_raw = "Rarity: RARE\nSpirit Staff\nAnima Quarterstaff\nImplicits: 1\n10% increased Spirit\n+10 to Strength";
     let mut qstaff_imp = import_weapon(qstaff_raw);
-    assert!(qstaff_imp.build.import_unsupported.is_empty());
+    common::assert_clean_import(&qstaff_imp.build);
     common::add_stat(&mut qstaff_imp.build, "base", "base_spirit", 100.);
     common::assert_pack_values(&pack, qstaff_imp.build, [(Spirit, 110.)]);
 
     // 3. Giant Maul + 2x Soul Core of Azcapa (no control stat) grants +30 Spirit with zero issues.
     let maul_raw = "Rarity: RARE\nAzcapa Maul\nGiant Maul\nSockets: S S\nRune: Soul Core of Azcapa\nRune: Soul Core of Azcapa\nImplicits: 1\n{enchant}{rune}+30 to Spirit\n+10 to Strength";
     let maul_imp = import_weapon(maul_raw);
-    assert!(maul_imp.build.import_unsupported.is_empty());
+    common::assert_clean_import(&maul_imp.build);
     common::assert_pack_values(&pack, maul_imp.build, [(Spirit, 30.)]);
 
     // 4. Giant Maul + Soul Core of Azcapa + 100% increased effect of Socketed Soul Cores:
@@ -982,72 +794,33 @@ fn non_sceptre_weapon_clipboard_spirit_and_socket_scaling_resolve_while_native_a
     //    scale accurately (+15 -> +30) with zero `unverified_socket_grants`.
     let maul_scaled_raw = "Rarity: RARE\nScaled Azcapa Maul\nGiant Maul\nSockets: S\nRune: Soul Core of Azcapa\nImplicits: 1\n{enchant}{rune}+15 to Spirit\n100% increased effect of Socketed Soul Cores";
     let maul_scaled_imp = import_weapon(maul_scaled_raw);
-    assert!(
-        maul_scaled_imp.build.import_unsupported.is_empty(),
-        "{:?}",
-        maul_scaled_imp.build.import_unsupported
-    );
+    common::assert_clean_import(&maul_scaled_imp.build);
     common::assert_pack_values(&pack, maul_scaled_imp.build, [(Spirit, 30.)]);
 
     for displayed_val in [15., 30.] {
         let mut sc_aug = Augments::default();
         sc_aug.names = vec!["Soul Core of Azcapa".into()];
-        let web_maul = BuildSpec {
-            equipped_bases: vec![(SlotKind::WeaponMain, GIANT_MAUL.into())],
-            skip_base_implicits: true,
-            packets: vec![
-                SourcePacket {
-                    domain: SourceDomain::Clipboard {
-                        locale: LocaleCode::En,
-                        slot: SlotKind::WeaponMain,
-                    },
-                    provenance: Provenance {
-                        entity_id: GIANT_MAUL.into(),
-                        augments: Some(Box::new(sc_aug)),
-                        ..Default::default()
-                    },
-                    ..common::item_pkt(
-                        "ui_slot:weapon1",
-                        SlotKind::WeaponMain,
-                        &[("local_soul_core_effect_+%", 100., true)],
-                    )
-                },
-                SourcePacket {
-                    domain: SourceDomain::Clipboard {
-                        locale: LocaleCode::En,
-                        slot: SlotKind::WeaponMain,
-                    },
-                    provenance: Provenance {
-                        entity_id: GIANT_MAUL.into(),
-                        mod_tags: Some("".into()),
-                        ..Default::default()
-                    },
-                    ..common::item_pkt(
-                        "ui_slot:weapon1_rune",
-                        SlotKind::WeaponMain,
-                        &[("local_spirit", displayed_val, true)],
-                    )
-                },
-            ],
-            ..Default::default()
-        };
+        let web_maul = common::socketed_item(
+            "ui_slot:weapon1",
+            SlotKind::WeaponMain,
+            GIANT_MAUL,
+            sc_aug,
+            &[("local_soul_core_effect_+%", 100., true)],
+            &[("local_spirit", displayed_val, true)],
+        );
         common::assert_pack_values(&pack, web_maul, [(Spirit, 30.)]);
     }
 
     // 5. Weapon socketed with Idol of the Martyr (`25% reduced Spirit`), unscaled (-25%) and scaled (-50%).
     let martyr_raw = "Rarity: RARE\nMartyr Maul\nGiant Maul\nSockets: S\nRune: Idol of the Martyr\nImplicits: 2\n{enchant}{rune}Meta Skills gain 40% increased Energy\n{enchant}{rune}25% reduced Spirit\n+10 to Strength";
     let mut martyr_imp = import_weapon(martyr_raw);
-    assert!(martyr_imp.build.import_unsupported.is_empty());
+    common::assert_clean_import(&martyr_imp.build);
     common::add_stat(&mut martyr_imp.build, "base", "base_spirit", 100.);
     common::assert_pack_values(&pack, martyr_imp.build, [(Spirit, 75.)]);
 
     let martyr_scaled_raw = "Rarity: RARE\nScaled Martyr Maul\nGiant Maul\nSockets: S\nRune: Idol of the Martyr\nImplicits: 2\n{enchant}{rune}Meta Skills gain 40% increased Energy\n{enchant}{rune}25% reduced Spirit\n100% increased effect of Socketed Augment Items";
     let mut martyr_scaled_imp = import_weapon(martyr_scaled_raw);
-    assert!(
-        martyr_scaled_imp.build.import_unsupported.is_empty(),
-        "{:?}",
-        martyr_scaled_imp.build.import_unsupported
-    );
+    common::assert_clean_import(&martyr_scaled_imp.build);
     common::add_stat(&mut martyr_scaled_imp.build, "base", "base_spirit", 100.);
     common::assert_pack_values(&pack, martyr_scaled_imp.build, [(Spirit, 50.)]);
 
@@ -1075,13 +848,7 @@ fn non_sceptre_weapon_clipboard_spirit_and_socket_scaling_resolve_while_native_a
 
         let orphan_weapon = BuildSpec {
             packets: vec![
-                SourcePacket {
-                    domain: SourceDomain::Clipboard {
-                        locale: LocaleCode::En,
-                        slot: SlotKind::WeaponMain,
-                    },
-                    ..common::item_pkt("orphan_w", SlotKind::WeaponMain, &[(stat, 20., true)])
-                },
+                common::clipboard_item("orphan_w", SlotKind::WeaponMain, "", &[(stat, 20., true)]),
                 common::passive_pkt("base", &[("base_spirit", 100.)]),
             ],
             ..Default::default()
@@ -1168,11 +935,7 @@ Implicits: 0
       </Items>
     </PathOfBuilding2>"#;
     let imp = import_build_code(&encode_pob_xml(xml).unwrap(), Some(&pack), Some(decoder)).unwrap();
-    assert!(
-        imp.build.import_unsupported.is_empty(),
-        "{:?}",
-        imp.build.import_unsupported
-    );
+    common::assert_clean_import(&imp.build);
     let mut b = imp.build;
     b.skill_level = Some(common::level_20("MeleeDaggerPlayer"));
     let closed = common::checked(common::eval_pack(&pack, b.clone(), &[MainHandAvgHit]));
@@ -1187,21 +950,10 @@ Implicits: 0
 
 #[test]
 fn runeseekers_call_legacy_pob_and_web_scaling_and_empty_sockets() {
-    use pobr_core::{
-        Augments, BuildSpec, ConditionKey, MetricId::*, Provenance, SourceDomain, SourcePacket,
-        build_export::encode_pob_xml, import_build_code,
-    };
+    use pobr_core::{Augments, ConditionKey, MetricId::*};
 
     let pack = load_pack();
-    let decoder = &*DECODER;
     const WAND: &str = "Metadata/Items/Weapons/OneHandWeapons/Wands/FourWandUnique2VerisiumUnique1";
-
-    let import_slot = |slot_name: &str, raw: &str| {
-        let xml = format!(
-            r#"<PathOfBuilding2><Build level="90" className="Witch"/><Tree activeSpec="1"><Spec treeVersion="0_1" nodes=""/></Tree><Items activeItemSet="1"><Item id="1">{raw}</Item><ItemSet id="1"><Slot name="{slot_name}" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#
-        );
-        import_build_code(&encode_pob_xml(&xml).unwrap(), Some(&pack), Some(decoder)).unwrap()
-    };
 
     // Per-rune truncation gives 5 * floor(18 * 2.65), not floor(90 * 2.65).
     for displayed_fire in [90, 235, 238] {
@@ -1220,23 +972,14 @@ Only Runes can be Socketed in this item
 100% increased effect of Socketed Runes"#,
             "Rune: Perfect Desert Rune\n".repeat(5)
         );
-        let imp = import_slot("Weapon 1", &raw);
+        let imp = import_slot("Witch", "Weapon 1", &raw);
         if displayed_fire == 238 {
             let r = common::eval_pack(&pack, imp.build, &[MaxMana]);
             common::assert_reason(&r, "unverified_socket_grants");
-            assert!(
-                r.coverage_gate
-                    .unsupported
-                    .iter()
-                    .any(|u| u.stat_id == "local_rune_effect_+%")
-            );
+            common::assert_rejected(&r, |u| u.stat_id == "local_rune_effect_+%");
             continue;
         }
-        assert!(
-            imp.build.import_unsupported.is_empty(),
-            "{:?}",
-            imp.build.import_unsupported
-        );
+        common::assert_clean_import(&imp.build);
         let fire = imp
             .build
             .packets
@@ -1246,8 +989,7 @@ Only Runes can be Socketed in this item
             .expect("scaled fire gain slot");
         common::approx(fire.value, 235.);
         let base_r = common::checked(common::eval_pack(&pack, imp.build.clone(), &[MaxMana]));
-        let mut rt: BuildSpec =
-            serde_json::from_str(&serde_json::to_string(&imp.build).unwrap()).unwrap();
+        let mut rt = common::json_roundtrip(&imp.build);
         rt.scenario.conditions.insert(ConditionKey::Bonded);
         let bonded_r = common::checked(common::eval_pack(&pack, rt, &[MaxMana]));
         common::approx(bonded_r.metrics[&MaxMana] - base_r.metrics[&MaxMana], 265.);
@@ -1260,44 +1002,17 @@ Only Runes can be Socketed in this item
             "Legacy of Runeseeker's Call".into(),
             "Perfect Iron Rune".into(),
         ];
-        let mut web = BuildSpec {
-            equipped_bases: vec![(SlotKind::WeaponMain, WAND.into())],
-            skip_base_implicits: true,
-            packets: vec![
-                SourcePacket {
-                    domain: SourceDomain::Clipboard {
-                        locale: LocaleCode::En,
-                        slot: SlotKind::WeaponMain,
-                    },
-                    provenance: Provenance {
-                        entity_id: WAND.into(),
-                        augments: Some(Box::new(aug)),
-                        ..Default::default()
-                    },
-                    ..common::item_pkt("ui_slot:weapon1", SlotKind::WeaponMain, &[])
-                },
-                SourcePacket {
-                    domain: SourceDomain::Clipboard {
-                        locale: LocaleCode::En,
-                        slot: SlotKind::WeaponMain,
-                    },
-                    provenance: Provenance {
-                        entity_id: WAND.into(),
-                        mod_tags: Some("".into()),
-                        ..Default::default()
-                    },
-                    ..common::item_pkt(
-                        "ui_slot:weapon1_rune",
-                        SlotKind::WeaponMain,
-                        &[
-                            ("local_rune_effect_+%", 65., true),
-                            ("spell_damage_+%", spell_dmg, false),
-                        ],
-                    )
-                },
+        let mut web = common::socketed_item(
+            "ui_slot:weapon1",
+            SlotKind::WeaponMain,
+            WAND,
+            aug,
+            &[],
+            &[
+                ("local_rune_effect_+%", 65., true),
+                ("spell_damage_+%", spell_dmg, false),
             ],
-            ..Default::default()
-        };
+        );
         let base_r = common::checked(common::eval_pack(&pack, web.clone(), &[MaxMana]));
         web.scenario.conditions.insert(ConditionKey::Bonded);
         let bonded_r = common::checked(common::eval_pack(&pack, web, &[MaxMana]));
@@ -1305,8 +1020,8 @@ Only Runes can be Socketed in this item
     }
 
     let empty_belt = "Rarity: UNIQUE\nDarkness Enthroned\nFine Belt\nImplicits: 0\n75% increased effect of Socketed Augment Items\nThis item gains bonuses from Socketed Items as though it was Gloves";
-    let belt_imp = import_slot("Belt", empty_belt);
-    assert!(belt_imp.build.import_unsupported.is_empty());
+    let belt_imp = import_slot("Witch", "Belt", empty_belt);
+    common::assert_clean_import(&belt_imp.build);
     common::checked(common::eval_pack(&pack, belt_imp.build, &[MaxLife]));
 }
 
@@ -1358,11 +1073,7 @@ Maximum Quality is 50%
       </Items>
     </PathOfBuilding2>"#;
     let imp = import_build_code(&encode_pob_xml(xml).unwrap(), Some(&pack), Some(decoder)).unwrap();
-    assert!(
-        imp.build.import_unsupported.is_empty(),
-        "{:?}",
-        imp.build.import_unsupported
-    );
+    common::assert_clean_import(&imp.build);
     let rep = common::checked(common::eval_pack(&pack, imp.build, &[MaxLife]));
     assert_eq!(rep.coverage_gate.no_combat_slots, 3);
 
@@ -1382,24 +1093,8 @@ Maximum Quality is 50%
         "Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow12".into(),
     ));
     let greatbow_rep = common::eval_pack(&pack, greatbow, &[MaxLife]);
-    assert!(
-        !greatbow_rep
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "local_maximum_quality_+"),
-        "local_maximum_quality_+ should not fail closed: {:?}",
-        greatbow_rep.coverage_gate.unsupported
-    );
-    assert!(
-        greatbow_rep
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "projectile_attack_range_+%"),
-        "Greatbow range penalty must remain honestly unsupported: {:?}",
-        greatbow_rep.coverage_gate.unsupported
-    );
+    common::assert_no_unsupported_stat(&greatbow_rep, "local_maximum_quality_+");
+    common::assert_rejected(&greatbow_rep, |u| u.stat_id == "projectile_attack_range_+%");
 
     // Both stats record strictly as NoCombatEffect without altering combat metrics.
     let baseline = common::checked(common::eval_pack(&pack, BuildSpec::default(), &[MaxLife]));
@@ -1533,11 +1228,7 @@ Your other Modifiers to Rarity of Items found do not apply
     let imp =
         import_build_code(&encode_pob_xml(&xml).unwrap(), Some(&pack), Some(decoder)).unwrap();
     assert_eq!(imp.summary.unmatched_item_lines, 0);
-    assert!(
-        imp.build.import_unsupported.is_empty(),
-        "{:?}",
-        imp.build.import_unsupported
-    );
+    common::assert_clean_import(&imp.build);
     let mut b = imp.build;
     b.skill_level = Some(common::level_20("ArcPlayer"));
     let rep = common::eval_pack(&pack, b, &[MainHandAps]);
