@@ -279,19 +279,8 @@ fn linked_support_level(build: &BuildSpec, sid: &str) -> u16 {
 
 impl GroupLinkContext {
     fn capture(build: &BuildSpec, pack: &GamePack) -> Option<Self> {
-        if build.skill_parent.is_some() || build.trigger_group.is_some() {
-            return None;
-        }
-        let (main_id, _) = build.skill_level.as_ref()?;
-        let actives: Vec<String> = build
-            .linked_group_actives
-            .iter()
-            .filter(|id| !id.is_empty() && !matches!(id.as_str(), "ThornsPlayer" | "EnemyExplode"))
-            .cloned()
-            .collect();
-        if actives.len() <= 1 || !actives.iter().any(|id| id == main_id) {
-            return None;
-        }
+        let (_, active_ids) = build.main_group(&build.linked_group_actives)?;
+        let actives: Vec<_> = active_ids.into_iter().map(str::to_owned).collect();
         let current: Vec<(String, u16)> = build
             .linked_supports
             .iter()
@@ -803,26 +792,15 @@ fn equip_base_subslot(slot: crate::types::SlotKind, base_id: &str) -> Option<&'s
         .map(|p| if p == "/Focii/" { "/Foci/" } else { p })
 }
 
-fn projected_buff_main_skill<'a>(build: &'a BuildSpec, pack: &GamePack) -> Option<&'a str> {
-    let (main_id, _) = build.skill_level.as_ref()?;
-    let valid = build.skill_parent.is_none()
-        && !build.is_detached_from_meta()
-        && !build.meta_links.contains_key(main_id)
-        && pack
-            .primary_skill_set(main_id)
-            .is_some_and(crate::resolve::projects_buff);
-    valid.then_some(main_id.as_str())
-}
-
 fn link_targets_main_skill(build: &BuildSpec, buffs: &[String], pack: Option<&GamePack>) -> bool {
     buffs.is_empty()
         || pack
-            .and_then(|pack| projected_buff_main_skill(build, pack))
+            .and_then(|pack| build.projected_buff_main_skill(pack))
             .is_some_and(|main_id| buffs.iter().any(|b| b == main_id))
 }
 
 fn hydrate_projected_pack_minion_links(build: &mut BuildSpec, pack: &GamePack) {
-    let Some(main_id) = projected_buff_main_skill(build, pack).map(str::to_owned) else {
+    let Some(main_id) = build.projected_buff_main_skill(pack).map(str::to_owned) else {
         return;
     };
     if let Some(set) = pack.primary_skill_set(&main_id) {
@@ -888,7 +866,7 @@ fn apply_group_buff_diff(
 }
 
 fn sync_projected_buff_supports(build: &mut BuildSpec, pack: &GamePack) {
-    let Some(skill_id) = projected_buff_main_skill(build, pack).map(str::to_owned) else {
+    let Some(skill_id) = build.projected_buff_main_skill(pack).map(str::to_owned) else {
         return;
     };
     build.active_buff_supports.retain(|(bf, _)| bf != &skill_id);
@@ -987,7 +965,7 @@ fn apply_patch_with_pack(
             if link_targets_main
                 && build.linked_supports.contains(id)
                 && pack
-                    .and_then(|pack| projected_buff_main_skill(build, pack))
+                    .and_then(|pack| build.projected_buff_main_skill(pack))
                     .is_some_and(|main_id| buffs.iter().all(|b| b == main_id))
     );
     let was_group_only_remove = matches!(

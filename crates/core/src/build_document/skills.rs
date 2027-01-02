@@ -348,6 +348,29 @@ impl BuildSpec {
         self.normalize_linked_group_links(pack);
     }
 
+    pub(crate) fn projected_buff_main_skill(&self, pack: &GamePack) -> Option<&str> {
+        let (main, _) = self.skill_level.as_ref()?;
+        (self.skill_parent.is_none()
+            && !self.meta_links.contains_key(main)
+            && pack
+                .primary_skill_set(main)
+                .is_some_and(crate::resolve::projects_buff))
+        .then_some(main)
+    }
+
+    /// The main skill owns edits only when the group contains multiple real actives
+    /// and has no separate trigger or grant owner.
+    pub(crate) fn main_group<'a>(
+        &'a self,
+        actives: &'a [String],
+    ) -> Option<(&'a str, Vec<&'a str>)> {
+        if self.skill_parent.is_some() || self.trigger_group.is_some() {
+            return None;
+        }
+        let (main, _) = self.skill_level.as_ref()?;
+        Some((main, multi_active_group(actives, main)?))
+    }
+
     fn project_main_group_supports(
         &self,
         pack: &GamePack,
@@ -355,51 +378,17 @@ impl BuildSpec {
         supports: &[(String, u16)],
         pinned: &BTreeSet<String>,
     ) -> Option<Vec<(String, u16)>> {
-        if self.skill_parent.is_some() || self.trigger_group.is_some() {
-            return None;
-        }
-        let (main_id, _) = self.skill_level.as_ref()?;
-        let active_ids = filter_active_ids(actives.iter().map(String::as_str));
-        if active_ids.len() <= 1 || !active_ids.contains(&main_id.as_str()) {
-            return None;
-        }
+        let (main_id, active_ids) = self.main_group(actives)?;
         let rpn = GroupRpn::from_parts(
             pack,
             &self.meta_links,
             active_ids,
             supports.iter().map(|(s, _)| s),
         );
-        let is_meta_host = self.meta_links.values().any(|(h, _)| h == main_id);
-        let is_meta_child = !self.is_detached_from_meta()
-            && self
-                .meta_links
-                .get(main_id)
-                .is_some_and(|(h, _)| rpn.active_ids.first() == Some(&h.as_str()));
+        let skip = main_support_filter(self, &rpn, main_id, None, None, Some(pinned));
         let mut kept = Vec::with_capacity(supports.len());
         for (link_idx, (sid, lv)) in supports.iter().enumerate() {
-            let meta_owned = is_meta_host
-                && rpn.link_to_valid[link_idx].is_some_and(|si| {
-                    rpn.claimed_by_active_meta_child(
-                        &self.meta_links,
-                        main_id,
-                        si,
-                        &self.active_buffs,
-                    )
-                });
-            let skip = meta_owned
-                || (!pinned.contains(sid)
-                    && should_skip_group_support(
-                        self,
-                        &rpn,
-                        main_id,
-                        is_meta_host,
-                        is_meta_child,
-                        None,
-                        None,
-                        link_idx,
-                        sid,
-                    ));
-            if !skip {
+            if !skip(link_idx, sid) {
                 kept.push((sid.clone(), *lv));
             }
         }
@@ -486,21 +475,13 @@ impl BuildSpec {
         pinned: &BTreeSet<String>,
         sibling_excluded: &BTreeSet<String>,
     ) -> Vec<(String, String)> {
-        if self.skill_parent.is_some() || self.trigger_group.is_some() || supports.is_empty() {
+        if supports.is_empty() {
             return Vec::new();
         }
-        let Some((main_id, _)) = self.skill_level.as_ref() else {
+        let Some((main_id, active_ids)) = self.main_group(actives) else {
             return Vec::new();
         };
-        let active_ids = filter_active_ids(actives.iter().map(String::as_str));
-        if active_ids.len() <= 1 || !active_ids.contains(&main_id.as_str()) {
-            return Vec::new();
-        }
-        let main_projects_buff = !self.is_detached_from_meta()
-            && !self.meta_links.contains_key(main_id)
-            && pack
-                .primary_skill_set(main_id)
-                .is_some_and(crate::resolve::projects_buff);
+        let main_projects_buff = self.projected_buff_main_skill(pack).is_some();
         let main_is_meta_child = self.is_main_meta_child();
         let targets: Vec<&str> = active_ids
             .iter()
@@ -1645,6 +1626,11 @@ fn filter_active_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<&'a str>
         .collect()
 }
 
+fn multi_active_group<'a>(actives: &'a [String], target: &str) -> Option<Vec<&'a str>> {
+    let ids = filter_active_ids(actives.iter().map(String::as_str));
+    (ids.len() > 1 && ids.contains(&target)).then_some(ids)
+}
+
 fn actor_rpn_claims(
     pack: &GamePack,
     meta_links: &BTreeMap<String, (String, u16)>,
@@ -1833,10 +1819,9 @@ fn normalize_buff_groups(
         return;
     }
     for (buff_id, actives) in buff_groups {
-        let active_ids = filter_active_ids(actives.iter().map(String::as_str));
-        if active_ids.len() <= 1 || !active_ids.contains(&buff_id.as_str()) {
+        let Some(active_ids) = multi_active_group(&actives, &buff_id) else {
             continue;
-        }
+        };
         let sup_ids: Vec<String> = build
             .active_buff_supports
             .iter()
@@ -1867,10 +1852,9 @@ fn normalize_standalone_banners(build: &mut BuildSpec, pack: &GamePack) {
         if actives.is_empty() || spec.supports.is_empty() {
             continue;
         }
-        let active_ids = filter_active_ids(actives.iter().map(String::as_str));
-        if active_ids.len() <= 1 || !active_ids.contains(&banner_id.as_str()) {
+        let Some(active_ids) = multi_active_group(&actives, banner_id) else {
             continue;
-        }
+        };
         let sup_ids = std::mem::take(&mut spec.supports);
         let rpn = GroupRpn::from_parts(pack, meta_links, active_ids, &sup_ids);
         spec.supports = sup_ids
@@ -1884,52 +1868,69 @@ fn normalize_standalone_banners(build: &mut BuildSpec, pack: &GamePack) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn should_skip_group_support(
-    build: &BuildSpec,
-    rpn: &GroupRpn<'_>,
-    target_id: &str,
-    is_meta_host: bool,
-    is_meta_child: bool,
-    trigger_host: Option<&str>,
-    granted_claims: Option<&[bool]>,
-    link_idx: usize,
-    sid: &str,
-) -> bool {
-    let already_routed = is_meta_child
+// Initial projection may have an explicit grant or trigger host. During edits,
+// pinned supports stay visible for validation unless an active meta child owns them.
+fn main_support_filter<'a>(
+    build: &'a BuildSpec,
+    rpn: &'a GroupRpn<'_>,
+    target: &'a str,
+    trigger_host: Option<&'a str>,
+    granted_claims: Option<&'a [bool]>,
+    pinned: Option<&'a BTreeSet<String>>,
+) -> impl Fn(usize, &str) -> bool + Copy + 'a {
+    let host = build.skill_parent.is_none() && build.meta_links.values().any(|(h, _)| h == target);
+    let child = build.is_main_meta_child()
         && build
-            .active_buff_supports
-            .iter()
-            .any(|(bf, s)| bf == target_id && s == sid);
-    rpn.link_to_valid[link_idx].is_some_and(|si| {
-        already_routed
+            .meta_links
+            .get(target)
+            .is_some_and(|(h, _)| rpn.active_ids.first() == Some(&h.as_str()));
+    move |index, sid| {
+        let Some(si) = rpn.link_to_valid[index] else {
+            return false;
+        };
+        if let Some(pinned) = pinned {
+            if host
+                && rpn.claimed_by_active_meta_child(
+                    &build.meta_links,
+                    target,
+                    si,
+                    &build.active_buffs,
+                )
+            {
+                return true;
+            }
+            if pinned.contains(sid) {
+                return false;
+            }
+        }
+        (child
+            && build
+                .active_buff_supports
+                .iter()
+                .any(|(bf, s)| bf == target && s == sid))
             || skip_main_support(
                 rpn,
                 &build.meta_links,
-                target_id,
-                is_meta_host,
+                target,
+                host,
                 trigger_host,
                 granted_claims,
                 si,
             )
-    })
+    }
 }
 
 fn normalize_linked_group(build: &mut BuildSpec, pack: &GamePack, actives: &[String]) {
     let Some((main_id, _)) = build.skill_level.as_ref() else {
         return;
     };
-    if build.linked_supports.is_empty() || actives.len() <= 1 {
+    if build.linked_supports.is_empty() {
         return;
     }
-    let active_ids = filter_active_ids(actives.iter().map(String::as_str));
-    if active_ids.len() <= 1 {
+    let target_id = build.skill_parent.as_deref().unwrap_or(main_id);
+    let Some(active_ids) = multi_active_group(actives, target_id) else {
         return;
-    }
-    let target_id = build.skill_parent.as_deref().unwrap_or(main_id.as_str());
-    if !active_ids.contains(&target_id) {
-        return;
-    }
+    };
     let granted = build.skill_parent.as_deref().map(|_| main_id.as_str());
     let trigger_host = build.trigger_group.as_ref().map(|tg| tg.owner.0.as_str());
     if granted.is_some() && trigger_host.is_some() {
@@ -1953,30 +1954,20 @@ fn normalize_linked_group(build: &mut BuildSpec, pack: &GamePack, actives: &[Str
         }
     }
     let rpn = GroupRpn::from_parts(pack, &build.meta_links, active_ids, &build.linked_supports);
-    let is_meta_host = granted.is_none() && build.meta_links.values().any(|(h, _)| h == target_id);
-    let is_meta_child = granted.is_none()
-        && !build.is_detached_from_meta()
-        && build
-            .meta_links
-            .get(target_id)
-            .is_some_and(|(h, _)| rpn.active_ids.first() == Some(&h.as_str()));
     let granted_claims =
         granted.and_then(|gid| rpn.granted_claims(pack, &build.meta_links, gid, target_id));
     let mut kept = Vec::with_capacity(build.linked_supports.len());
     let mut removed = BTreeSet::new();
+    let skip = main_support_filter(
+        build,
+        &rpn,
+        target_id,
+        trigger_host,
+        granted_claims.as_deref(),
+        None,
+    );
     for (link_idx, sid) in build.linked_supports.iter().enumerate() {
-        let skip = should_skip_group_support(
-            build,
-            &rpn,
-            target_id,
-            is_meta_host,
-            is_meta_child,
-            trigger_host,
-            granted_claims.as_deref(),
-            link_idx,
-            sid,
-        );
-        if skip {
+        if skip(link_idx, sid) {
             removed.insert(sid.clone());
         } else {
             kept.push(sid.clone());
