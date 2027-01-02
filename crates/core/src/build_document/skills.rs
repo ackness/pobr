@@ -1035,68 +1035,6 @@ fn semantic_support_applies(
     }
 }
 
-fn mark_rpn_claims(
-    pack: &GamePack,
-    ok: &mut [bool],
-    sup_sets: &[&crate::SkillStatSetRecord],
-    actor_set: &crate::SkillStatSetRecord,
-    types: &[String],
-    (matched, conflict): (&[bool], &[bool]),
-    multi: bool,
-) {
-    for (i, (&m, &c)) in matched.iter().zip(conflict).enumerate() {
-        if (m || c) && (!multi || semantic_support_applies(pack, actor_set, types, sup_sets[i])) {
-            ok[i] = true;
-        }
-    }
-}
-
-fn merge_rpn_set(
-    pack: &GamePack,
-    ok: &mut [bool],
-    sup_sets: &[&crate::SkillStatSetRecord],
-    set: &crate::SkillStatSetRecord,
-    multi: bool,
-) {
-    if !set.skill_types.is_empty() {
-        let (pm, pc) = crate::resolve::eval_actor_rpn(&set.skill_types, sup_sets, false);
-        mark_rpn_claims(pack, ok, sup_sets, set, &set.skill_types, (&pm, &pc), multi);
-    }
-    if !set.minion_skill_types.is_empty() {
-        let minion_types =
-            crate::resolve::minion_rpn_types(&set.skill_types, &set.minion_skill_types);
-        let (mm, mc) = crate::resolve::eval_actor_rpn(&minion_types, sup_sets, true);
-        mark_rpn_claims(pack, ok, sup_sets, set, &minion_types, (&mm, &mc), multi);
-    }
-}
-
-fn merge_rpn_set_and_grants(
-    pack: &GamePack,
-    ok: &mut [bool],
-    sup_sets: &[&crate::SkillStatSetRecord],
-    set: &crate::SkillStatSetRecord,
-    multi: bool,
-    delivery: crate::resolve::gems::Delivery<'_>,
-) {
-    crate::resolve::gems::expand_grant_closure_with(
-        pack,
-        set,
-        sup_sets,
-        delivery,
-        |actor_set, types, matched, conflict, _| {
-            mark_rpn_claims(
-                pack,
-                ok,
-                sup_sets,
-                actor_set,
-                types,
-                (matched, conflict),
-                multi,
-            );
-        },
-    );
-}
-
 fn filter_active_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
     ids.into_iter()
         .filter(|id| !id.is_empty() && !matches!(*id, "ThornsPlayer" | "EnemyExplode"))
@@ -1124,17 +1062,23 @@ fn actor_rpn_claims(
     let delivery = pack.primary_skill_set(socket_id).map_or_default(|socket| {
         crate::resolve::gems::Delivery::for_child(pack, group_actives.first().copied(), socket)
     });
-    merge_rpn_set_and_grants(pack, &mut ok, sup_sets, primary, multi, delivery);
+    let mut mark = |claim: crate::resolve::gems::SupportClaim<'_>| {
+        let i = claim.index;
+        if !multi || semantic_support_applies(pack, claim.effect, claim.types, sup_sets[i]) {
+            ok[i] = true;
+        }
+    };
+    crate::resolve::gems::expand_grant_closure_with(pack, primary, sup_sets, delivery, &mut mark);
     if let Some((_, ss)) = pack.buff_set(act_id)
         && ss.effect_id != primary.effect_id
     {
-        merge_rpn_set_and_grants(pack, &mut ok, sup_sets, ss, multi, delivery);
+        crate::resolve::gems::expand_grant_closure_with(pack, ss, sup_sets, delivery, &mut mark);
     }
     if let Some((host, _)) = meta_links.get(act_id)
         && group_actives.first() == Some(&host.as_str())
         && let Some(h) = pack.primary_skill_set(host)
     {
-        merge_rpn_set(pack, &mut ok, sup_sets, h, multi);
+        crate::resolve::gems::actor_links(h, sup_sets, Default::default(), mark);
     }
     ok
 }

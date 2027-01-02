@@ -314,6 +314,31 @@ impl ModView<'_> {
         (count, damage)
     }
 
+    pub(crate) fn report_cascades(self, ctx: T, mut put: impl FnMut(&str, f64)) {
+        let cascades = self.base(K::SpellCascadesPerSide, ctx);
+        if cascades > 0. {
+            put("cascades_per_side", cascades);
+            let area = self.inc(K::CascadeSideArea, ctx);
+            if area != 0. {
+                put("cascade_side_area_pct", area);
+            }
+        }
+    }
+
+    pub(crate) fn report_rearms(self, ctx: T, linked: bool, mut put: impl FnMut(&str, f64)) {
+        if linked || ctx.intersects(T::HAZARD | T::TRAP | T::GRENADE) {
+            let mut chance = self.base(K::RearmChance, ctx).max(0.);
+            // Grenades can explode twice. Trap and hazard chances roll over above 100%.
+            if ctx.contains(T::GRENADE) {
+                chance = chance.min(100.);
+            }
+            if linked || chance > 0. {
+                put("rearm_chance_pct", chance);
+                put("expected_rearms", chance / 100.);
+            }
+        }
+    }
+
     pub(super) fn echoes(self, ctx: T, mut put: impl FnMut(&str, f64)) -> f64 {
         let chance = self.base(K::EchoChance, ctx).clamp(0., 100.);
         if chance > 0. {

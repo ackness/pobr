@@ -7,6 +7,15 @@ use crate::calc::{
 };
 
 impl ModView<'_> {
+    // Each replacement reads the original base, including any bleed chance on the hand.
+    pub(in crate::calc) fn ailment_base_source(self, ctx: T, kind: T) -> T {
+        match kind {
+            T::BLEED if self.flag(F::BleedBecomesPoison, ctx) => T::POISON,
+            T::POISON if self.flag(F::PoisonBecomesBleed, ctx) => T::BLEED,
+            _ => kind,
+        }
+    }
+
     pub(in crate::calc) fn can_inflict_ailment(self, ctx: T, kind: T, hit: &ResolvedHit) -> bool {
         if hit.hit_chance <= 0.
             || self.flag(F::CannotBuild, ctx | kind.ailment_ctx())

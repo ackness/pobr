@@ -5,7 +5,6 @@ use super::{ActionPass, PlayerAction};
 use crate::calc::{
     ACTION_MOVEMENT, DamageType, FlagId, HandHits, ModKey, ModView, PipelineCtx, Rates,
     ResolvedBuild, ScenarioVar, SlotKind, TagMask, ailments, area_radius, build_skill_ctx,
-    resolve_5elem_hit,
 };
 
 impl PlayerAction {
@@ -133,13 +132,13 @@ impl ActionPass<'_> {
         skill_use.insert("splash_targets".into(), targets);
         let dps = if targets == 0. || hits.hands.is_empty() {
             0.
-        } else if build.hit_context(ctx).matches(TagMask::AREA, TagMask::NONE) {
+        } else if build.hit_context(ctx).contains(TagMask::AREA) {
             hit_dps
         } else {
             rates.damage_per_second(actors.attack_hands().iter().map(|w| {
                 let damage =
                     build.hit_context(build_skill_ctx(build, Some(w.slot))) | TagMask::AREA;
-                resolve_5elem_hit(build, actors, snap, w, (damage, scale), None, None).avg_hit
+                player.resolve_hit(build, w, damage, scale, None).avg_hit
             }))
         };
         skill_use.insert("splash_secondary_dps".into(), dps * targets);

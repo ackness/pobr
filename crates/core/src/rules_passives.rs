@@ -310,61 +310,29 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("active_skill_minion_movement_velocity_+%_final", K::MovementSpeed, MORE, TM::MINION | TM::MOVE),
     ])?;
 
-    // `physical_witch12` (Bone Spike): paired flag + Bone Spell crit bonus consuming 1 Defiler.
+    let enabled = |slot, key, kind, req, tags| {
+        let expr = ValueExpr::IfEnabled { slot, flag_slot: 1 };
+        modifier(T::Player, key, kind, req, TM::NONE, expr, tags)
+    };
+    // Bone Spike consumes a Defiler stack only when the paired flag is set.
+    let bone = TM::BONE | TM::SPELL;
+    let defiler = Tag::at_least(V::DefilerStacks, 1.);
     reg.register_multi(
         vec![
             "skill_consume_bones_buff_to_gain_critical_strike_chance_+%".into(),
             "skill_has_consumed_bones_buff_for_critical_strike_chance_+%".into(),
         ],
         vec![
-            modifier(
-                T::Player,
-                K::CritChance,
-                INC,
-                TM::BONE | TM::SPELL,
-                TM::NONE,
-                ValueExpr::IfEnabled {
-                    slot: 0,
-                    flag_slot: 1,
-                },
-                vec![Tag::at_least(V::DefilerStacks, 1.)],
-            ),
-            modifier(
-                T::Player,
-                K::Flag(F::BoneSpellConsumesDefiler),
-                FLAG,
-                TM::BONE | TM::SPELL,
-                TM::NONE,
-                ValueExpr::IfEnabled {
-                    slot: 1,
-                    flag_slot: 1,
-                },
-                vec![],
-            ),
+            enabled(0, K::CritChance, INC, bone, vec![defiler]),
+            enabled(1, K::Flag(F::BoneSpellConsumesDefiler), FLAG, bone, vec![]),
         ],
     )?;
-    reg.require_input(
-        "chronomancer_grant_cast_speed_+%",
-        V::SecondsSinceSandsOfTime,
-    );
-    // `AscendancySorceress2Notable8` (Quicksand Hourglass) pairs both stats to grant Sands of Time.
+    // Quicksand Hourglass needs both stats to grant Sands of Time.
+    let speed = "chronomancer_grant_cast_speed_+%";
+    reg.require_input(speed, V::SecondsSinceSandsOfTime);
     reg.register_multi(
-        vec![
-            "chronomancer_grant_cast_speed_+%".into(),
-            "chronomancer_grant_area_of_effect_+%".into(),
-        ],
-        vec![modifier(
-            T::Player,
-            K::Flag(F::SandsOfTime),
-            FLAG,
-            TM::NONE,
-            TM::NONE,
-            ValueExpr::IfEnabled {
-                slot: 0,
-                flag_slot: 1,
-            },
-            vec![],
-        )],
+        vec![speed.into(), "chronomancer_grant_area_of_effect_+%".into()],
+        vec![enabled(0, K::Flag(F::SandsOfTime), FLAG, TM::NONE, vec![])],
     )?;
     #[rustfmt::skip]
     let flags = [
@@ -431,12 +399,13 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
             mflag(T::Player, F::Nightguard, TM::NONE),
         ],
     )?;
+    let fire_spell = TM::FIRE_SKILL | TM::SPELL;
     reg.register_single(
         "keystone_fire_spells_become_chaos_spells",
         vec![
             crate::EffectOp::ConvertOrGain {
                 target: T::Player,
-                req: TM::FIRE_SKILL | TM::SPELL,
+                req: fire_spell,
                 exc: TM::NONE,
                 from: Some(crate::DamageType::Fire),
                 to: crate::DamageType::Chaos,
@@ -448,9 +417,9 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
             mflag(
                 T::Player,
                 F::Contributes,
-                TM::FIRE_SKILL | TM::SPELL | TM::CHAOS | TM::IGNITE,
+                fire_spell | TM::CHAOS | TM::IGNITE,
             ),
-            mflag(T::Player, F::IgniteDealsChaos, TM::FIRE_SKILL | TM::SPELL),
+            mflag(T::Player, F::IgniteDealsChaos, fire_spell),
         ],
     )?;
     // A spell matching both native types receives Wildsurge only once.
@@ -482,19 +451,18 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
             m(T::Player, K::DeflectChanceLuck, FLAT, TM::NONE),
         ],
     )?;
+    let double = |slot| {
+        mt(
+            T::Player,
+            K::SlotEvasionPct,
+            MORE,
+            slot,
+            vec![Tag::Scale(100.)],
+        )
+    };
     reg.register_single(
         "double_evasion_rating_from_gloves_helmets_boots",
-        [TM::HELMET, TM::GLOVES, TM::BOOTS]
-            .map(|slot| {
-                mt(
-                    T::Player,
-                    K::SlotEvasionPct,
-                    MORE,
-                    slot,
-                    vec![Tag::Scale(100.)],
-                )
-            })
-            .into(),
+        [TM::HELMET, TM::GLOVES, TM::BOOTS].map(double).into(),
     )?;
     register_conditions(reg)?;
     // Current default Surge duration is eight seconds, including the old minion-death ID.
@@ -529,33 +497,13 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("stone_skin_duration_ms", K::BuffDuration, MILLISECONDS, TM::TEACHINGS, None),
         ("stone_skin_grants_damage_reduction_life_threshold_%", K::SmallHitTaken, PERCENT, TM::NONE, None),
     ])?;
-    bundle(
-        reg,
-        T::Player,
-        &[
-            (
-                "max_jade_stacks",
-                K::StackLimit(V::JadeStacks),
-                FLAT,
-                TM::NONE,
-                None,
-            ),
-            (
-                "buildup_jade_every_x_ms",
-                K::StackInterval(V::JadeStacks),
-                MILLISECONDS,
-                TM::NONE,
-                None,
-            ),
-            (
-                "additional_physical_damage_reduction_%_per_jade",
-                K::PhysDamageReduction,
-                PERCENT,
-                TM::NONE,
-                Some(Tag::per_var(V::JadeStacks, 1.)),
-            ),
-        ],
-    )?;
+    #[rustfmt::skip]
+    bundle(reg, T::Player, &[
+        ("max_jade_stacks", K::StackLimit(V::JadeStacks), FLAT, TM::NONE, None),
+        ("buildup_jade_every_x_ms", K::StackInterval(V::JadeStacks), MILLISECONDS, TM::NONE, None),
+        ("additional_physical_damage_reduction_%_per_jade", K::PhysDamageReduction, PERCENT, TM::NONE,
+            Some(Tag::per_var(V::JadeStacks, 1.))),
+    ])?;
     #[rustfmt::skip]
     let self_used = [
         ("your_slam_aftershock_chance_%", K::AftershockChance, PERCENT, TM::SLAM, vec![]),
@@ -585,16 +533,18 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ];
         reg.register_single(id, vec![mt(T::Player, key, mode, TM::NONE, tags)])?;
     }
-    reg.register_single(
-        "hits_ignore_enemy_monster_physical_damage_reduction_against_pinned_enemies",
-        vec![mt(
-            T::Player,
-            K::IgnorePhysDrChance,
-            PERCENT,
-            TM::PHYS,
-            vec![C::EnemyPinned.into(), Tag::Scale(100.)],
-        )],
-    )?;
+    #[rustfmt::skip]
+    let paired = [
+        ("hits_ignore_enemy_monster_physical_damage_reduction_against_pinned_enemies",
+            K::IgnorePhysDrChance, PERCENT, TM::PHYS, vec![C::EnemyPinned.into(), Tag::Scale(100.)]),
+        ("while_curse_is_50%_expired_curse_effect_+%",
+            K::CurseEffect, INC, TM::CURSE, vec![C::EnemyCursed.into(), C::CurseHalfExpired.into()]),
+        ("culling_strike_vs_beasts_while_in_presence_of_beast_companion",
+            K::Flag(F::CullingStrike), FLAG, TM::NONE, vec![C::EnemyBeast.into(), C::CompanionInPresence.into()]),
+    ];
+    for (id, key, kind, req, tags) in paired {
+        reg.register_single(id, vec![mt(T::Player, key, kind, req, tags)])?;
+    }
     #[rustfmt::skip]
     reg_tagged(reg, T::Player, &[
         ("pin_stops_enemies", K::Flag(F::EnemyCannotAct), FLAG, TM::NONE, C::EnemyPinned),
@@ -712,27 +662,6 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         .into(),
     )?;
     reg.register_single(
-        "while_curse_is_50%_expired_curse_effect_+%",
-        vec![mt(
-            T::Player,
-            K::CurseEffect,
-            INC,
-            TM::CURSE,
-            vec![C::EnemyCursed.into(), C::CurseHalfExpired.into()],
-        )],
-    )?;
-    reg.register_single(
-        "culling_strike_vs_beasts_while_in_presence_of_beast_companion",
-        vec![mt(
-            T::Player,
-            K::Flag(F::CullingStrike),
-            FLAG,
-            TM::NONE,
-            vec![C::EnemyBeast.into(), C::CompanionInPresence.into()],
-        )],
-    )?;
-
-    reg.register_single(
         "keystone_withering_disintegration",
         vec![
             mflag(T::Player, F::WitheredHits, TM::CHAOS),
@@ -770,6 +699,14 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
     Ok(())
 }
 
+fn positive_stat(stat: SR) -> Tag {
+    Tag::StatThresh {
+        stat,
+        op: CmpOp::Gt,
+        val: 0.,
+    }
+}
+
 fn positive(var: V) -> Tag {
     Tag::VarThresh {
         var,
@@ -788,65 +725,37 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
             reg.register_single(format!("{pool}_%_to_gain_as_{defence}"), vec![gain])?;
         }
     }
-    let positive_stat = |stat| Tag::StatThresh {
-        stat,
-        op: CmpOp::Gt,
-        val: 0.,
-    };
-    reg.register_single(
-        "energy_shield_recharge_delay_+_ms_if_all_equipped_armour_items_grant_energy_shield",
-        vec![mt(
-            T::Player,
-            K::EsRechargeDelay,
-            MILLISECONDS,
-            TM::NONE,
-            vec![positive_stat(SR::LowestItemEs), Tag::Scale(-1.)],
-        )],
-    )?;
-    for (stat, condition) in [
-        ("double_evasion_rating_while_sprinting", C::Sprinting),
-        (
-            "double_evasion_rating_if_you_havent_been_hit_recently",
-            C::NotHitRecently,
-        ),
-    ] {
-        reg.register_single(
-            stat,
-            vec![mt(
-                T::Player,
-                K::Evasion,
-                MORE,
-                TM::NONE,
-                vec![condition.into(), Tag::Scale(100.)],
-            )],
-        )?;
+    #[rustfmt::skip]
+    let conditional = [
+        ("energy_shield_recharge_delay_+_ms_if_all_equipped_armour_items_grant_energy_shield",
+            K::EsRechargeDelay, MILLISECONDS, vec![positive_stat(SR::LowestItemEs), Tag::Scale(-1.)]),
+        ("defend_with_%_of_armour_while_not_on_low_energy_shield",
+            K::ArmourDefendPct, OVERRIDE_PCT, vec![Tag::Cond(C::OnLowEs, true), positive_stat(SR::MaxEs)]),
+        ("double_evasion_rating_while_sprinting",
+            K::Evasion, MORE, vec![C::Sprinting.into(), Tag::Scale(100.)]),
+        ("double_evasion_rating_if_you_havent_been_hit_recently",
+            K::Evasion, MORE, vec![C::NotHitRecently.into(), Tag::Scale(100.)]),
+    ];
+    for (id, key, kind, tags) in conditional {
+        reg.register_single(id, vec![mt(T::Player, key, kind, TM::NONE, tags)])?;
     }
     for (stat, key) in [
-        (
-            "spell_damage_+%_per_100_max_life_with_non_channelling_skills",
-            K::Damage,
-        ),
-        (
-            "spell_critical_strike_chance_+%_per_100_max_life_with_non_channelling_skills",
-            K::CritChance,
-        ),
-        (
-            "spell_ailment_magnitude_+%_per_100_max_life_with_non_channelling_skills",
-            K::AilmentEffect,
-        ),
+        ("damage", K::Damage),
+        ("critical_strike_chance", K::CritChance),
+        ("ailment_magnitude", K::AilmentEffect),
     ] {
-        reg.register_single(
-            stat,
-            vec![modifier(
-                T::Player,
-                key,
-                INC,
-                TM::SPELL,
-                TM::CHANNEL,
-                ValueExpr::Slot(0),
-                vec![per(SR::MaxLife, 100.)],
-            )],
-        )?;
+        let id = format!("spell_{stat}_+%_per_100_max_life_with_non_channelling_skills");
+        let tags = vec![per(SR::MaxLife, 100.)];
+        let op = modifier(
+            T::Player,
+            key,
+            INC,
+            TM::SPELL,
+            TM::CHANNEL,
+            ValueExpr::Slot(0),
+            tags,
+        );
+        reg.register_single(id, vec![op])?;
     }
     let five = |v| Tag::at_least(v, 5.);
     let max_res = |mask, tags| vec![mt(T::Player, K::MaxResist, PERCENT, mask, tags)];
@@ -867,26 +776,29 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         "additional_maximum_all_elemental_resistances_%_if_at_least_5_red_green_blue_supports_socketed",
         max_res(TM::ELEM, V::SUPPORTS.map(five).into()),
     )?;
+    let missing = V::MissingLifePct;
+    let recovery = mt(
+        T::Player,
+        K::RecoveryRate,
+        INC,
+        TM::LIFE,
+        vec![Tag::per_var(missing, 5.)],
+    );
+    let before_hit = m(
+        T::Player,
+        K::MissingLifeRecoveredBeforeHit,
+        PERCENT,
+        TM::NONE,
+    );
     reg.register_input(
         "life_recovery_rate_+%_per_5%_missing_life",
-        V::MissingLifePct,
-        mt(
-            T::Player,
-            K::RecoveryRate,
-            INC,
-            TM::LIFE,
-            vec![Tag::per_var(V::MissingLifePct, 5.)],
-        ),
+        missing,
+        recovery,
     )?;
     reg.register_input(
         "missing_life_%_gained_as_life_before_hit",
-        V::MissingLifePct,
-        m(
-            T::Player,
-            K::MissingLifeRecoveredBeforeHit,
-            PERCENT,
-            TM::NONE,
-        ),
+        missing,
+        before_hit,
     )?;
 
     let pickup = V::SecondsSinceRemnantPickup;
@@ -894,17 +806,9 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("life", K::LifeRegen, SR::MaxLife),
         ("mana", K::ManaRegen, SR::MaxMana),
     ] {
-        reg.register_input(
-            &format!("recover_%_{pool}_per_minute_while_you_have_picked_up_a_remnant_recently"),
-            pickup,
-            mt(
-                T::Player,
-                key,
-                PER_MINUTE,
-                TM::NONE,
-                vec![percent(stat), Tag::Cond(C::Within(pickup, 4), false)],
-            ),
-        )?;
+        let id = format!("recover_%_{pool}_per_minute_while_you_have_picked_up_a_remnant_recently");
+        let tags = vec![percent(stat), C::Within(pickup, 4).into()];
+        reg.register_input(&id, pickup, mt(T::Player, key, PER_MINUTE, TM::NONE, tags))?;
     }
     #[rustfmt::skip]
     reg_tagged(reg, T::Player, &[
@@ -997,16 +901,6 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("ascendancy_beidats_hand_energy_shield_+_per_X_maximum_life", K::EnergyShield, FLAT, TM::NONE, Tag::InvPerStat { stat: SR::MaxLife }),
         ("ascendancy_beidats_will_spirit_+_per_X_maximum_life", K::Spirit, FLAT, TM::NONE, Tag::InvPerStat { stat: SR::MaxLife }),
     ])?;
-    reg.register_single(
-        "defend_with_%_of_armour_while_not_on_low_energy_shield",
-        vec![mt(
-            T::Player,
-            K::ArmourDefendPct,
-            OVERRIDE_PCT,
-            TM::NONE,
-            vec![Tag::Cond(C::OnLowEs, true), positive_stat(SR::MaxEs)],
-        )],
-    )?;
     #[rustfmt::skip]
     let per_var = [
         ("crossbow_damage_+%_per_ammo_type_fired_in_past_10_seconds", K::Damage, TM::CROSSBOW, V::CrossbowAmmoTypesFiredLastTenSeconds, 1., None),
@@ -1050,20 +944,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
             vec![modifier(T::Player, key, INC, req, TM::NONE, expr, vec![])],
         )?;
     }
-    reg.register_single(
-        "lose_%_of_life_and_energy_shield_when_you_use_a_chaos_skill",
-        [(TM::LIFE, SR::MaxLife), (TM::ES, SR::MaxEs)]
-            .map(|(pool, stat)| {
-                mt(
-                    T::Player,
-                    K::OnUseResourceLoss,
-                    PERCENT,
-                    TM::CHAOS | pool,
-                    vec![percent(stat)],
-                )
-            })
-            .into(),
-    )
+    Ok(())
 }
 
 fn register_groups(reg: &mut BindingRegistry) -> Result<(), String> {
@@ -1178,14 +1059,9 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
     for (id, key, kind, req, value, tags) in grants {
         reg.register_single(id, vec![fixed(key, kind, req, value, tags)])?;
     }
-    // Crimson Assault replaces the base duration before duration and speed modifiers.
     let low_ward = || {
         vec![
-            Tag::StatThresh {
-                stat: SR::MaxWard,
-                op: CmpOp::Gt,
-                val: 0.,
-            },
+            positive_stat(SR::MaxWard),
             Tag::StatThresh {
                 stat: SR::CurrentWardPct,
                 op: CmpOp::Le,
@@ -1209,39 +1085,27 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
             low_ward(),
         )],
     )?;
-    let mut low_ward_minion = vec![Tag::StatThresh {
-        stat: SR::MinionInPresence,
-        op: CmpOp::Gt,
-        val: 0.,
-    }];
+    let mut low_ward_minion = vec![positive_stat(SR::MinionInPresence)];
     low_ward_minion.extend(low_ward());
-    reg.register_single(
-        "minions_in_presence_have_onslaught_while_you_are_on_low_ward",
-        vec![modifier(
+    let shifted = vec![C::CompanionInPresence.into(), C::Shapeshifted.into()];
+    #[rustfmt::skip]
+    let onslaught = [
+        ("minions_in_presence_have_onslaught_while_you_are_on_low_ward", TM::MINION, low_ward_minion),
+        ("companions_in_presence_have_onslaught_while_you_are_shapeshifted", TM::COMPANION, shifted),
+    ];
+    for (id, req, tags) in onslaught {
+        let op = modifier(
             T::Minion,
             K::Flag(F::GrantOnslaught),
             FLAG,
-            TM::MINION,
+            req,
             TM::NONE,
             ValueExpr::Const(1.),
-            low_ward_minion,
-        )],
-    )?;
-    reg.register_single(
-        "companions_in_presence_have_onslaught_while_you_are_shapeshifted",
-        vec![modifier(
-            T::Minion,
-            K::Flag(F::GrantOnslaught),
-            FLAG,
-            TM::COMPANION,
-            TM::NONE,
-            ValueExpr::Const(1.),
-            vec![
-                Tag::Cond(C::CompanionInPresence, false),
-                Tag::Cond(C::Shapeshifted, false),
-            ],
-        )],
-    )?;
+            tags,
+        );
+        reg.register_single(id, vec![op])?;
+    }
+    // Crimson Assault replaces the base duration before duration and speed modifiers.
     reg.register_single(
         "keystone_crimson_assault",
         vec![

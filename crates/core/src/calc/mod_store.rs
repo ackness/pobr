@@ -1067,8 +1067,7 @@ impl ModStore {
     }
 }
 
-pub(super) static NO_LINKS: std::sync::LazyLock<ModStore> =
-    std::sync::LazyLock::new(ModStore::default);
+static NO_LINKS: std::sync::LazyLock<ModStore> = std::sync::LazyLock::new(ModStore::default);
 
 /// Ergonomic read-only projection of `ModStore` bound to a fixed `(TargetSel, &StatSnapshot)`.
 #[derive(Clone, Copy)]
@@ -1088,6 +1087,11 @@ impl<'a> ModView<'a> {
             local: Some(local),
             ..self
         }
+    }
+
+    /// A global view and a linked skill both exclude the main skill's local modifiers.
+    pub(super) fn uses_main_skill(self) -> bool {
+        self.local.is_none()
     }
 
     /// Overlay the active weapon hand's local attack chain chance during projectile impact settlement.
@@ -1129,36 +1133,34 @@ impl<'a> ModView<'a> {
         self.target == TargetSel::Minion && self.snap.has_cond(ConditionKey::HasAllyInPresence)
     }
 
-    pub(super) fn added_ranges(
-        self,
-        ctx: TagMask,
-    ) -> impl Iterator<Item = (crate::DamageType, f64, f64)> {
-        self.store
+    fn receives(self, actor: TargetSel) -> bool {
+        actor == self.target || actor == TargetSel::AlliesInPresence && self.receives_presence()
+    }
+
+    pub(super) fn add_ranges(self, ctx: TagMask, [min, max]: &mut [[f64; 5]; 2]) {
+        for r in self
+            .store
             .ranges
             .iter()
-            .filter(move |r| self.local.is_none() || !r.skill_only)
+            .filter(|r| self.uses_main_skill() || !r.skill_only)
             .chain(self.local.into_iter().flat_map(|m| &m.ranges))
-            .filter(move |r| {
-                r.actor == self.target
-                    || r.actor == TargetSel::AlliesInPresence && self.receives_presence()
-            })
-            .filter(move |r| ctx.matches(r.req, r.exc))
-            .filter_map(move |r| {
-                Some((
-                    r.element,
-                    self.tagged_value(r.min, &r.tags, r.skill_only, Some(0))?,
-                    self.tagged_value(r.max, &r.tags, r.skill_only, Some(1))?,
-                ))
-            })
+        {
+            if !self.receives(r.actor) || !ctx.matches(r.req, r.exc) {
+                continue;
+            }
+            if let Some(lo) = self.tagged_value(r.min, &r.tags, r.skill_only, Some(0))
+                && let Some(hi) = self.tagged_value(r.max, &r.tags, r.skill_only, Some(1))
+            {
+                min[r.element.idx()] += lo;
+                max[r.element.idx()] += hi;
+            }
+        }
     }
 
     /// Keep both bounds until the recipient has converted and scaled the hit.
     pub(crate) fn granted_damage(self, ctx: TagMask) -> [[f64; 5]; 2] {
         let mut added = [[0.; 5]; 2];
-        for (dt, lo, hi) in self.added_ranges(ctx) {
-            added[0][dt.idx()] += lo;
-            added[1][dt.idx()] += hi;
-        }
+        self.add_ranges(ctx, &mut added);
         for dt in crate::DamageType::ALL {
             for e in self.entries(ModKey::Damage, ctx | TagMask::damage_ctx(dt)) {
                 if !matches!(e.mode, AggMode::Base | AggMode::Cap) {
@@ -1185,7 +1187,7 @@ impl<'a> ModView<'a> {
             .into_iter()
             .chain(grants.and_then(|id| self.store.entries.get(&id)))
             .flatten()
-            .filter(move |e| self.local.is_none() || !e.skill_only)
+            .filter(move |e| self.uses_main_skill() || !e.skill_only)
             .chain(
                 self.local
                     .and_then(|m| m.entries.get(&key))
@@ -1214,12 +1216,11 @@ impl<'a> ModView<'a> {
             .store
             .conversions
             .iter()
-            .filter(|c| self.local.is_none() || !c.modifier.skill_only)
+            .filter(|c| self.uses_main_skill() || !c.modifier.skill_only)
             .chain(self.local.into_iter().flat_map(|m| &m.conversions))
         {
             let m = &c.modifier;
-            let shared = c.actor == TargetSel::AlliesInPresence && self.receives_presence();
-            if c.actor != self.target && !shared || !ctx.matches(m.req, m.exc) {
+            if !self.receives(c.actor) || !ctx.matches(m.req, m.exc) {
                 continue;
             }
             let Some(pct) = self.entry_value(m).filter(|v| *v > 0.) else {
@@ -1250,7 +1251,7 @@ impl<'a> ModView<'a> {
         if chaos > 0. {
             table.get_or_insert_default().gain_all_as[crate::DamageType::Chaos.idx()] += chaos;
         }
-        let storm = if self.target == TargetSel::Player && self.local.is_none() {
+        let storm = if self.target == TargetSel::Player && self.uses_main_skill() {
             self.snap.tempest + self.snap.ambrosia
         } else {
             0.
@@ -1269,7 +1270,7 @@ impl<'a> ModView<'a> {
 
     #[inline]
     fn add_ground_gain(self, ctx: TagMask, table: &mut Option<super::hit::ConversionTable>) {
-        if self.target != TargetSel::Player || self.local.is_some() {
+        if self.target != TargetSel::Player || !self.uses_main_skill() {
             return;
         }
         let ground_gain = self.base(ModKey::ElementalGroundGainPct, ctx);
@@ -1439,7 +1440,7 @@ impl<'a> ModView<'a> {
                 }
             }
         }
-        if self.local.is_none() {
+        if self.uses_main_skill() {
             if k == ModKey::Projectile(crate::ProjectileStat::ChainChance)
                 && c.matches(TagMask::ATTACK, TagMask::NONE)
             {
