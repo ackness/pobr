@@ -22,11 +22,12 @@ import { createBlankStage, type BuildStageEntry } from "./workspaceStore";
 
 const EXACT_RARITIES: readonly ConditionKey[] = ["enemy_magic", "enemy_rare", "enemy_unique"];
 
-function clearBuffSideFields(next: BuildSpec, effectId: string) {
+function clearBuffSideFields(next: BuildSpec, effectId: string, set: number) {
   if (next.reservation_groups) {
     next.reservation_groups = next.reservation_groups.filter((g) => g.id !== `manual:${effectId}`);
   }
   for (const group of next.reservation_groups ?? []) {
+    if (!isGroupActiveInSet(group, set)) continue;
     for (const gem of group.gems) if (gem.skillId === effectId) gem.enabled = false;
   }
   if (next.life_reserved_groups) {
@@ -129,6 +130,7 @@ export function useBuildEdits(
             gem.enabled && gem.skillId === effectId ? { ...gem, ...change } : gem) };
         });
         for (const group of next.reservation_groups ?? []) {
+          if (!isGroupActiveInSet(group, ws)) continue;
           for (const gem of group.gems) if (gem.skillId === effectId) Object.assign(gem, change);
         }
         const { level, quality } = change;
@@ -291,7 +293,7 @@ export function useBuildEdits(
           let buffOrder = recordBuffOrder(stage.buffOrder, list, stage.skillGroups);
           if (idx >= 0) {
             list.splice(idx, 1);
-            clearBuffSideFields(next, effectId);
+            clearBuffSideFields(next, effectId, ws);
             // Only suppress buffs projected by an active group in this weapon set.
             for (const g of projectingGroups) {
               suppressed.add(suppressionKey(g.id, effectId));

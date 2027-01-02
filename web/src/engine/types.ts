@@ -5,12 +5,12 @@ import type {
   CatalogQuery, CharmEvent, DiagnoseReport, DiagnosticFinding, EvalReport, ImportedBuild as SdkImport,
   InspectReport, MetricDelta, MetricId, ParsedSkillGroup, PlannerExport, ProjectilePath, SkillDetailReport,
   SkillLevelSummary, SlotKind, SourceSlot, TargetRef, TreeRequest, TreeResult, UnsupportedEntry,
-  WhatIfReport,
+  WeaponSetSelection, WhatIfReport,
 } from "../../../packages/sdk/src/index";
 
 export {
   ARROWS, CHARM_EVENTS, SLOT_KINDS, type CoverageGate, type ImportSummary, type RankedCandidate,
-  type TreeRow, type TreeScope,
+  type TreeRow, type TreeScope, type SpiritBudget, type ReservationBreakdown, type ReservationIssue,
 } from "../../../packages/sdk/src/index";
 export type {
   BatchEvalResult, BuildDiffReport, CandidatePlanReport, CatalogItem, CatalogKind, CatalogPage,
@@ -222,6 +222,7 @@ export interface BuildSpec {
   rune_slots?: Array<[string, string]>;
   radius_jewel_grants?: Array<[number, number, boolean, string, number]>;
   unique_radius_jewel_sockets?: number[];
+  reservation_sets?: WeaponSetSelection;
   reservation_groups?: ParsedSkillGroup[];
   life_reserved_groups?: Array<[string, number, string[]]>;
   use_max_charges?: [boolean, boolean, boolean];

@@ -123,7 +123,7 @@ export function createBlankStage(build: BuildSpec, name = "Stage 1"): BuildStage
     jewelSocketItemIds: {},
     weaponSetSlotIds: [{}, {}, {}],
     weaponSetNodes: [[], [], []],
-    activeWeaponSet: 1,
+    activeWeaponSet: build.reservation_sets?.effective ?? 1,
     customModsText: "",
   };
 }
@@ -296,6 +296,8 @@ export function validStage(s: BuildStageEntry) {
     optionalList(b.socketed_jewels, (v) => indexedPair(v) && Array.isArray(v[1]) && v[1].every(validPacket)) &&
     optionalList(b.socketed_jewel_anoints, (v) => indexedPair(v) && integers(v[1])) &&
     optionalList(b.unique_radius_jewel_sockets, (v) => Number.isInteger(v) && v >= 0 && v <= 0xffff_ffff) &&
+    (b.reservation_sets === undefined || (record(b.reservation_sets) &&
+      [1, 2, 3].includes(b.reservation_sets.saved) && [1, 2, 3].includes(b.reservation_sets.effective))) &&
     (b.reservation_groups === undefined || (Array.isArray(b.reservation_groups) &&
       b.reservation_groups.length <= 512 && b.reservation_groups.every((g) =>
         validGroup(g) && g.gems.length <= 64 && g.gems.every((gem) =>
@@ -319,6 +321,7 @@ export function validStage(s: BuildStageEntry) {
     [b.linked_support_levels, b.linked_group_supports, b.active_buffs, b.active_buff_qualities]
       .every((v) => optionalList(v, namedValue)) &&
     optionalList(s.weaponSetSlotIds, (set) => record(set) && optionalText(set.weapon1) && optionalText(set.weapon2) &&
+      optionalText(set.mainSkillGroupId) &&
       [set.w1Base, set.w2Base].every((v) => v === undefined || stringPair(v)) &&
       optionalList(set.unsupported, validUnsupported) &&
       optionalList(set.w1Packets, validPacket) && optionalList(set.w2Packets, validPacket)) &&

@@ -545,6 +545,7 @@ const PASSTHROUGH_BUILD_KEYS = [
   "passive_variant_overrides",
   "life_reserved_groups",
   "reservation_groups",
+  "reservation_sets",
   "radius_jewel_grants",
   "unique_radius_jewel_sockets",
   "use_max_charges",

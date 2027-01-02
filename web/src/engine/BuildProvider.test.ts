@@ -18,7 +18,7 @@ import { formatMessage, I18nProvider, MESSAGES, type TranslationKey } from "../i
 import { BuildProvider, useBuild } from "./BuildProvider";
 import { coverageTone, formatCoverageLabel } from "./coverage";
 import { parseRawItemText, type ParsedSkillGroup } from "./pobXmlMeta";
-import { createBlankBuild } from "./presets";
+import { createBlankBuild, hasBuildContent } from "./presets";
 import {
   applySkillGroupToBuild,
   enabledActiveGem,
@@ -102,6 +102,8 @@ function createWorkbench(overrides: Partial<EngineAdapter> = {}) {
               { index: 7, set_id: "LastHit" },
             ] },
             { id: "Single", name: "Single", stat_sets: [{ index: 0, set_id: "Only" }] },
+            { id: "Captured", name: "Captured", types: ["CreatesMinion", "MultipleReservation"] },
+            { id: "Ordinary", name: "Ordinary", types: ["CreatesMinion"] },
             { id: "ArcPlayer", name: "Arc", stat_sets: [{ index: 0, set_id: "Arc" }] },
             { id: "EnfeeblePlayer", name: "Enfeeble", is_curse: true, types: ["AppliesCurse", "Spell"] },
             { id: "TemporalChainsPlayer", name: "Temporal Chains", is_curse: true, types: ["AppliesCurse", "Spell"] },
@@ -595,6 +597,122 @@ const pobGroups: ParsedSkillGroup[] = [
   { id: "grp_2", ...groupDefaults,
     gems: [{ ...gem("Second", 20, 17), corrupted: true }, gem("SupportTest", 3, 0, true)] },
 ];
+test("weapon swaps retire off-set actions and remember each set's last enabled main", async () => {
+  await using app = createWorkbench();
+  const ws = createBlankWorkspace("Sets");
+  const groups: ParsedSkillGroup[] = [
+    { ...pobGroups[0], sets: [true, false, false] },
+    { ...pobGroups[1], sets: [false, true, false] },
+    { ...pobGroups[0], id: "another", sets: [false, true, false], gems: [gem("Single", 19)] },
+  ];
+  const initial = applySkillGroupToBuild(createBlankBuild(), groups[0], null);
+  initial.reservation_sets = { saved: 2, effective: 1 };
+  initial.reservation_groups = [groups[0]];
+  Object.assign(ws.builds[0].stages[0], { build: initial, skillGroups: groups, activeSkillGroupId: groups[0].id });
+  window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(ws));
+  const tabs = await app.render(null);
+  await edit(tabs.a.selectSkillGroup, groups[1].id);
+  expect(tabs.a.activeSkillGroupId).toBe(groups[0].id);
+  await edit(tabs.a.switchWeaponSet, 2);
+  expect(tabs.a.build.skill_level).toEqual(["Second", 20]);
+  expect(tabs.a.build.linked_supports).toEqual(["SupportTest"]);
+  await edit(tabs.a.selectSkillGroup, "another");
+  await edit(tabs.a.switchWeaponSet, 3);
+  expect(tabs.a.activeSkillGroupId).toBeNull();
+  expect(tabs.a.build.skill_level).toBeNull();
+  expect(tabs.a.build.linked_supports).toEqual([]);
+  expect(tabs.a.build.reservation_groups).toEqual([]);
+  expect(tabs.a.build.reservation_sets).toEqual({ saved: 2, effective: 3 });
+  await edit(tabs.a.switchWeaponSet, 1);
+  expect(tabs.a.build.skill_level).toEqual(["First", 1]);
+  await edit(tabs.a.switchWeaponSet, 2);
+  expect(tabs.a.build.skill_level).toEqual(["Single", 19]);
+  await edit(tabs.a.undo);
+  expect(tabs.a.build.reservation_sets).toEqual({ saved: 2, effective: 1 });
+  expect(tabs.a.build.skill_level).toEqual(["First", 1]);
+});
+
+test("leaving an empty set selects an eligible action without inventing a reservation inventory", async () => {
+  const group: ParsedSkillGroup = { ...pobGroups[0], sets: [true, false, false] };
+  for (const projected of [true, false]) {
+    const build: BuildSpec = projected ? { reservation_groups: [], reservation_sets: { saved: 3, effective: 3 } } : {};
+    let stage = createBlankStage(build);
+    stage.activeWeaponSet = 3;
+    stage.skillGroups = [group];
+    await switchWeapons(stage, 1, null, String, "en", async () => [], (apply) => { stage = apply(stage); });
+    expect(stage.activeSkillGroupId).toBe(group.id);
+    expect(stage.build.skill_level).toEqual(["First", 1]);
+    expect(stage.build.reservation_groups).toEqual(projected ? [group] : undefined);
+  }
+});
+
+test("disabling a buff in an older stage changes only its effective set", async () => {
+  await using app = createWorkbench();
+  const ws = createBlankWorkspace("Sets");
+  const buff = "HeraldOfIcePlayer";
+  const groups: ParsedSkillGroup[] = [
+    { ...pobGroups[0], sets: [true, false, false], gems: [gem(buff, 20)] },
+    { ...pobGroups[1], sets: [false, true, false], gems: [gem(buff, 19)] },
+  ];
+  Object.assign(ws.builds[0].stages[0], {
+    activeWeaponSet: 2, skillGroups: groups,
+    build: { ...createBlankBuild(), active_buffs: [[buff, 19]], reservation_groups: groups },
+  });
+  window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(ws));
+  const tabs = await app.render(null);
+  await edit(tabs.a.toggleActiveBuff, buff);
+  expect(tabs.a.build.active_buffs).toEqual([]);
+  expect(tabs.a.build.reservation_groups?.map((g) => g.gems[0].enabled)).toEqual([true, false]);
+});
+
+test("a third set cannot replace the original choice on the two sets that share it", async () => {
+  const groups: ParsedSkillGroup[] = [
+    { ...pobGroups[0], sets: [true, true, true] },
+    { ...pobGroups[1], sets: [true, true, false] },
+  ];
+  let stage = createBlankStage(applySkillGroupToBuild(createBlankBuild(), groups[1], null));
+  stage.skillGroups = groups;
+  stage.activeSkillGroupId = groups[1].id;
+  for (const set of [2, 3, 1, 3, 2, 1] as const) {
+    await switchWeapons(stage, set, null, String, "en", async () => [], (apply) => { stage = apply(stage); });
+    expect(stage.activeSkillGroupId).toBe(groups[set === 3 ? 0 : 1].id);
+  }
+  expect(stage.build.linked_supports).toEqual(["SupportTest"]);
+});
+
+test("cross-set groups stay in the budget without granting off-set skills or supports", () => {
+  const index = buildCatalogIndex({
+    meta: { schema_version: 1, game_patch: "", realm: "", facts_sha256: "" },
+    classes: [], bases: [], passives: [], minions: [], skills: [
+      { id: "Cross", name: "Cross", color: 3, is_buff: true, types: ["ReserveInAllSets"] },
+      { id: "Single", name: "Single", color: 2, is_buff: true },
+    ],
+  });
+  const cross: ParsedSkillGroup = { ...groupDefaults, id: "cross", sets: [true, false, false],
+    gems: [gem("Cross", 19), gem("Linked", 1, 0, true)] };
+  const groups: ParsedSkillGroup[] = [
+    cross, { ...cross, id: "off", enabled: false }, { ...cross, id: "none", sets: [false, false, false] },
+    { ...cross, id: "two", sets: [false, true, false], gems: [gem("Single", 20)] },
+    { ...cross, id: "item", source: "Item:1" },
+  ];
+  let b: BuildSpec = { reservation_sets: { saved: 3, effective: 1 } };
+  for (const set of [1, 2, 3, 1]) {
+    b = syncSkillGroups(b, groups, groups, index, set);
+    expect(b.reservation_sets).toEqual({ saved: 3, effective: set });
+    expect(b.reservation_groups?.map((g) => g.id)).toEqual(
+      set === 1 ? ["cross", "item"] : set === 2 ? ["cross", "two"] : ["cross"]);
+    expect(b.active_buffs).toEqual(set === 1 ? [["Cross", 19]] : set === 2 ? [["Single", 20]] : []);
+    if (set === 3) {
+      expect(hasBuildContent(b)).toBe(true);
+      expect(hasBuildContent({ ...b, reservation_groups: [] })).toBe(false);
+    }
+    if (set !== 1) {
+      expect(b.socketed_skills).not.toContain("Cross");
+      expect(b.socketed_supports).not.toContain("Linked");
+    }
+  }
+});
+
 test("a socketed curse keeps its own links until the aura leaves the weapon set", async () => {
   const curse = gem("Curse", 20);
   const hand = { ...pobGroups[0], gems: [curse, gem("Direct", 1, 0, true)] };
@@ -3137,6 +3255,23 @@ test("buff edits survive group projection and manual toggles", async () => {
   expect(tabs.a.build.reservation_groups).toHaveLength(2);
 });
 
+test("a standalone reservation projection shows its budget even with no editor or active skill", async () => {
+  await using app = createWorkbench({
+    eval: async () => ({ ...evaluation(0), spirit_budget: {
+      status: "over_budget", total: 0, reserved: 30, remaining: -30,
+      groups: [{ group_id: "cross", skill_id: "Cross", count: 1, spirit: 30 }], unknown_groups: [],
+    } }),
+  });
+  const ws = createBlankWorkspace("Projection");
+  ws.builds[0].stages[0].build.reservation_groups = [
+    { ...pobGroups[0], id: "cross", sets: [false, true, false], gems: [gem("Cross", 20)] },
+  ];
+  window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(ws));
+  const tabs = await app.render(h(SkillsPanel));
+  await edit(tabs.a.runEval);
+  expect(app.query(`section[aria-label="${en["skills.spiritTitle"]}"]`)?.textContent).toContain("30 / 0");
+});
+
 test("SkillsPanel renders the active set budget from core and preserves unknown costs", async () => {
   let known = true;
   await using app = createWorkbench({
@@ -3167,6 +3302,95 @@ test("SkillsPanel renders the active set budget from core and preserves unknown 
   const second = tabs.a.skillGroups[1];
   await edit(tabs.a.toggleSkillGroupEnabled, second.id);
   expect(tabs.a.build.reservation_groups?.map((g) => g.id)).toEqual([tabs.a.skillGroups[0].id]);
+});
+
+test("an inactive capture stays editable at zero count without offering monster selection to ordinary summons", async () => {
+  await using app = createWorkbench({
+    eval: async () => evaluation(1),
+    searchCatalog: async (kind, query) => {
+      const id = query?.query ?? "";
+      return { kind, total: 1, items: [{ id, name: id, kind, detail: {
+        kind: "skill", base_skill_effect: id === "Captured" ? "Capture" : undefined,
+      } }] };
+    },
+  });
+  const ws = createBlankWorkspace("Inactive");
+  const owner = { ...gem("Captured", 20), count: 0, skillMinion: "Original", skillMinionSkill: 2 };
+  const group: ParsedSkillGroup = { ...pobGroups[0], enabled: false, gems: [owner] };
+  ws.builds[0].stages[0].skillGroups = [group];
+  window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(ws));
+  const tabs = await app.render(h(SkillsPanel));
+  const picker = () => app.query(`section[aria-label="${en["reservation.bound"]}"]`);
+  expect(picker()?.querySelector("[title=Original]")).toBeTruthy();
+  await edit(() => picker()!.querySelector("button[aria-label]")!.dispatchEvent(
+    new window.MouseEvent("click", { bubbles: true }),
+  ));
+  expect(tabs.a.skillGroups[0].gems[0].skillMinion).toBeUndefined();
+  expect(tabs.a.skillGroups[0].enabled).toBe(false);
+  expect(picker()?.querySelector("input")).toBeTruthy();
+  await edit(tabs.a.updateSkillGroup, group.id, (g) => ({ ...g, enabled: true }));
+  await edit(tabs.a.runEval);
+  expect(picker()?.querySelector("input")).toBeTruthy();
+  await edit(tabs.a.updateSkillGroup, group.id, (g) => ({
+    ...g, gems: [{ ...gem("Ordinary", 20), skillMinion: "BuiltIn" }],
+  }));
+  expect(picker()).toBeNull();
+});
+
+test("resolving a missing monster edits only the inspected socket and keeps the selected action", async () => {
+  const match = { id: "Metadata/Monsters/Bound", name: "Bound", kind: "monsters", detail: { kind: "monster" } } as const;
+  const search = mock(async () => ({ kind: "monsters" as const, total: 1, items: [match] }));
+  await using app = createWorkbench({
+    searchCatalog: search,
+    eval: async (build) => {
+      const row = build.reservation_groups?.[1];
+      if (!row) return evaluation(1);
+      const monster = row.gems.find((g) => g.enabled && !g.isSupport)?.skillMinion;
+      const owner = { group_id: row.id, skill_id: "Single" };
+      return { ...evaluation(1), spirit_budget: {
+        status: "unknown", total: 335, reserved: null, remaining: null, groups: [],
+        known_reserved: 357, minimum_shortfall: 22, weapon_sets: { saved: 1, effective: 2 },
+        unknown_groups: monster ? [] : [row.id],
+        issues: monster ? [] : [{ ...owner, reason: "missing_monster" }],
+        breakdown: monster ? [{
+          ...owner, resource: "spirit", level: 20, quality: 0, count: 2, paid_count: 2, base_spirit: 30,
+          added_spirit: 0, base_percent: 0, support_multiplier: 1.2, amount_multiplier: 1,
+          efficiency_multiplier: 1, life_percent_per_spirit: 0, unrounded_per_paid: 36,
+          unrounded_per_free: 0, fixed: 72, unrounded_percent: 0, percent: 0, all_weapon_sets: false,
+          monster, monster_name: "Bound", links: [{ kind: "support", skill_id: "SupportTest", added_spirit: 0,
+            owner_eligible: false, claims: ["First"], multiplier: 1.2, life_percent_per_spirit: 0 }],
+        }] : [],
+      } };
+    },
+  });
+  const tabs = await app.render(h(SkillsPanel));
+  await edit(tabs.a.addSkillGroup, "Single", "Single");
+  await edit(tabs.a.addSkillGroup, "Single", "Single");
+  await edit(tabs.a.updateSkillGroup, tabs.a.skillGroups[1].id, (group) => ({
+    ...group, gems: [{ ...gem("First", 1), enabled: false }, ...group.gems],
+  }));
+  await edit(tabs.a.runEval);
+  const section = () => app.query(`section[aria-label="${en["skills.spiritTitle"]}"]`)!;
+  expect(section().textContent).toContain(formatMessage("en", "reservation.shortfall", { amount: 22 }));
+  expect(section().textContent).toContain(en["reservation.issue.missing_monster"]);
+  await edit(() => section().querySelector("button")!.click());
+  const editor = () => app.query(`section[aria-label="${en["reservation.bound"]}"]`)!;
+  const input = editor().querySelector("input")!;
+  await edit(() => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, "Bound");
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  await edit(() => editor().querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
+  expect(search).toHaveBeenCalledTimes(1);
+  await edit(() => editor().querySelector("li button")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true })));
+  await edit(tabs.a.runEval);
+  expect(tabs.a.activeSkillGroupId).toBe(tabs.a.skillGroups[0].id);
+  expect(tabs.a.build.active_minion).toBeUndefined();
+  expect(tabs.a.skillGroups.flatMap((g) => g.gems.map((gem) => gem.skillMinion))).toEqual([undefined, undefined, match.id]);
+  expect(tabs.a.build.reservation_groups?.[1].gems[1]).toMatchObject({ skillMinion: match.id, skillMinionSkill: 1 });
+  expect(section().querySelector("details")!.textContent).toContain(en["reservation.childOnly"]);
+  await edit(() => editor().querySelector("button[aria-label]")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true })));
+  expect(tabs.a.build.reservation_groups?.[1].gems[1].skillMinion).toBeUndefined();
 });
 
 test("SkillsPanel deep-link inspects target group once without reverting later edits", async () => {

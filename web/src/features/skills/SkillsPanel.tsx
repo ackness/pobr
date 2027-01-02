@@ -4,6 +4,7 @@ import { NativeSelect } from "../../components/ui/Field";
 import { Switch } from "../../components/ui/Switch";
 import { cn } from "../../components/ui/cn";
 import { useBuild } from "../../engine/BuildProvider";
+import { isGroupActiveInSet } from "../../engine/skillGroups";
 import type { RouteTarget } from "../../engine/routes";
 import {
   SLOT_NAME_TO_PAPER,
@@ -26,6 +27,7 @@ import {
   useSkillIcon,
 } from "./SkillControls";
 import { SkillEditor } from "./SkillEditor";
+import { ReservationDetails } from "./ReservationDetails";
 
 function BuffsAndMinion() {
   const { t } = useI18n();
@@ -142,6 +144,7 @@ export function SkillsPanel() {
     localizeSkill,
     skillGroups,
     activeSkillGroupId,
+    activeWeaponSet,
     stageAnnotations,
     setElementAnnotation,
     notify,
@@ -157,7 +160,7 @@ export function SkillsPanel() {
   const budget = evalReport?.spirit_budget;
   const total = budget ? budget.total : evalReport?.metrics?.spirit;
   const showSpiritBar = evalReport && ((total ?? 0) > 0 ||
-    (budget ? budget.status !== "within_budget" || budget.groups.length > 0 : skillGroups.length > 0));
+    (budget ? budget.status !== "within_budget" || budget.groups.length > 0 || !!budget.breakdown?.length : skillGroups.length > 0));
 
   // Deep-link arrival updates local inspection once per navigation — never mutates activeSkillGroupId.
   useEffect(() => {
@@ -269,7 +272,8 @@ export function SkillsPanel() {
     ]
       .filter(Boolean)
       .join(" · ");
-    const action = t(main ? "skills.activeBadge" : "skills.setAsMain");
+    const available = isGroupActiveInSet(group, activeWeaponSet);
+    const action = t(!available && group.enabled ? "skills.offSet" : main ? "skills.activeBadge" : "skills.setAsMain");
     const hasGroupNote = Boolean(stageAnnotations[annotationKey("skill", group.id)]);
     return (
       <div
@@ -287,7 +291,7 @@ export function SkillsPanel() {
       >
         <button
           type="button"
-          disabled={!group.enabled}
+          disabled={!available}
           onClick={() => selectSkillGroup(group.id)}
           title={action}
           aria-label={`${action} · ${name}`}
@@ -353,7 +357,7 @@ export function SkillsPanel() {
           {t(empty ? "skills.emptyDesc" : "skills.description")}
         </p>
       </div>
-      {!empty && showSpiritBar && (
+      {showSpiritBar && (!empty || !!build.reservation_groups?.length) && (
         <section
           aria-label={t("skills.spiritTitle")}
           className="surface-card px-3.5 py-2.5 space-y-2 text-xs"
@@ -367,7 +371,7 @@ export function SkillsPanel() {
             </div>
             {budget?.remaining == null ? (
               <span className="text-warning">
-                {t(budget?.reserved == null ? "skills.spiritUnknown" : "skills.spiritTotalUnknown")}
+                {t(budget && budget.total == null ? "skills.spiritTotalUnknown" : "skills.spiritUnknown")}
               </span>
             ) : (
               <span className={cn("tabular-nums font-mono",
@@ -387,24 +391,27 @@ export function SkillsPanel() {
                 budget.status === "over_budget" ? "accent-negative" : "accent-primary")}
             />
           )}
+          {budget && <ReservationDetails budget={budget} />}
           {budget && (budget.groups.length > 0 || budget.unknown_groups.length > 0) && (
             <div className="flex flex-wrap items-center gap-1.5">
               {[...budget.groups, ...budget.unknown_groups.map((group_id) => ({
                 group_id, skill_id: skillGroups.find((g) => g.id === group_id)?.gems
                   .find((gem) => gem.enabled && !gem.isSupport)?.skillId, spirit: null, percent: undefined,
-              }))].map((item) => {
+              }))].map((item, index) => {
                 const cost = item.percent == null
                   ? item.spirit ?? "—"
                   : [item.spirit || null, item.percent + "%"].filter(Boolean).join(" + ");
                 const label = item.skill_id ? localizeSkill(item.skill_id) : item.group_id;
-                if (!skillGroups.some((g) => g.id === item.group_id)) {
-                  return <span key={item.group_id}>{label} · {cost}</span>;
+                const position = skillGroups.findIndex((g) => g.id === item.group_id);
+                if (position < 0) {
+                  return <span key={index}>{label} · {cost}</span>;
                 }
                 const active = inspected?.id === item.group_id;
                 return (
                   <button
-                    key={item.group_id}
+                    key={index}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => inspect({ main: activeSkillGroupId, id: item.group_id })}
                     className={cn(
                       "inline-flex items-center gap-1 rounded-app-sm border px-2 py-0.5 text-[0.6875rem] tabular-nums cursor-pointer transition-colors",
@@ -413,7 +420,7 @@ export function SkillsPanel() {
                         : "border-border bg-bg/60 text-fg-subtle hover:bg-surface-raised hover:text-fg",
                     )}
                   >
-                    <span className="truncate max-w-[12rem]">{label}</span>
+                    <span className="truncate max-w-[12rem]">#{position + 1} · {label}</span>
                     <span className="font-mono text-muted">· {cost}</span>
                   </button>
                 );

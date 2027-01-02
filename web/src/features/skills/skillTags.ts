@@ -40,6 +40,7 @@ const SKILL_TAG_LABELS: Record<string, [string, string, string]> = {
   SummonsTotem: ["Totem", "图腾", "圖騰"],
   UsedByTotem: ["Totem", "图腾", "圖騰"],
   CreatesMinion: ["Minion", "召唤", "召喚"],
+  MinionsAreUndamagable: ["Invulnerable minions", "召唤物无法受伤", "召喚物無法受傷"],
   CommandableMinion: ["Commandable Minion", "可指令召唤物", "可指令召喚物"],
   Companion: ["Companion", "伙伴", "夥伴"],
   Herald: ["Herald", "捷", "捷"],

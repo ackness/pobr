@@ -38,6 +38,8 @@ test("workspace backups round-trip all stages and reject partial or oversized in
   const [stage] = stages;
   const other = createBlankStage(stage.build, "B");
   stage.build.socketed_skills = ["First", "Second"];
+  stage.build.reservation_sets = { saved: 3, effective: 1 };
+  stage.weaponSetSlotIds = [{}, { mainSkillGroupId: "g1" }, { mainSkillGroupId: null }];
   stage.build.reservation_groups = [{
     id: "g1", label: "", enabled: true, mainActiveSkill: 1,
     gems: [{ skillId: "First", nameSpec: "", level: 20, quality: 0,
@@ -164,6 +166,8 @@ test("workspace backups round-trip all stages and reject partial or oversized in
       { duplicate_buff_groups: { Buff: [[0, group], [-1, group]] } },
       { buff_group_actives: { Buff: "First" } }, { buff_group_actives: { Buff: ["First", 1] } },
       { active_buffs: [null] }, { linked_support_levels: [false] }, { passive_attribute_choices: [null] },
+      { reservation_sets: null }, { reservation_sets: { saved: 1 } },
+      { reservation_sets: { saved: 0, effective: 1 } }, { reservation_sets: { saved: 3, effective: 4 } },
       { reservation_groups: [{}] },
       { reservation_groups: [{ ...stage.build.reservation_groups[0], mainActiveSkill: -1 }] },
       { reservation_groups: [{ ...stage.build.reservation_groups[0],
@@ -177,6 +181,7 @@ test("workspace backups round-trip all stages and reject partial or oversized in
       { unique_radius_jewel_sockets: [0x1_0000_0000] }, { unique_radius_jewel_sockets: ["32763"] },
     ].map(withBuild),
     { ...other, weaponSetSlotIds: [{}, { w1Packets: [badPacket] }, {}] },
+    { ...other, weaponSetSlotIds: [{}, { mainSkillGroupId: 123 }, {}] },
     { ...other, buffOrder: null }, { ...other, buffOrder: [1] },
     { ...other, suppressedBuffs: "EnfeeblePlayer" }, { ...other, suppressedBuffs: [false] },
     { ...other, sourceRealm: "jp" }, { ...other, sourceRealm: "constructor" }, { ...other, sourceRealm: null },

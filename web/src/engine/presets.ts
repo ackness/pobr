@@ -165,7 +165,8 @@ export function hasBuildContent(build: BuildSpec): boolean {
       (build.allocated_passives?.length ?? 0) > 0 ||
       (build.packets?.length ?? 0) > 0 ||
       (build.linked_supports?.length ?? 0) > 0 ||
-      (build.active_buffs?.length ?? 0) > 0,
+      (build.active_buffs?.length ?? 0) > 0 ||
+      (build.reservation_groups?.length ?? 0) > 0,
   );
 }
 

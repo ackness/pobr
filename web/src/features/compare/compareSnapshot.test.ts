@@ -118,8 +118,10 @@ function sampleSnapshotInput(): CompareSnapshotInput {
 describe("compareSnapshot codec", () => {
   test("round-trips Unicode zh-CN and zh-TW snapshots with full metadata", () => {
     const input = sampleSnapshotInput();
+    input.current.build.reservation_sets = { saved: 3, effective: 2 };
     input.current.build.reservation_groups = [{
       id: "g1", label: "editor label", enabled: true, mainActiveSkill: 1, includeInFullDps: true,
+      sets: [true, false, false],
       gems: [{ skillId: "SummonSkeletalSnipersPlayer", gemId: "gem", pobMinionKey: "display",
         nameSpec: "editor gem", level: 20, quality: 0, enabled: true, statSetIndex: 0, isSupport: false, count: 2 }],
     }];
@@ -144,7 +146,10 @@ describe("compareSnapshot codec", () => {
     expect(decoded.snapshot.current.unsupportedCount).toBe(0);
     expect(decoded.snapshot.current.metrics.combined_dps).toBe(482500.5);
     expect(decoded.snapshot.current.build.allocated_passives).toEqual([101, 202, 404]);
+    expect(decoded.snapshot.current.build.reservation_sets).toEqual({ saved: 3, effective: 2 });
+    expect(buildStageFromSnapshotSide(decoded.snapshot.current, "", "Current").activeWeaponSet).toBe(2);
     const group = decoded.snapshot.current.build.reservation_groups![0];
+    expect(group.sets).toEqual([true, false, false]);
     expect(group.label).toBe("");
     expect(group.includeInFullDps).toBeUndefined();
     expect(group.gems[0].nameSpec).toBe("");
