@@ -1403,6 +1403,26 @@ pub(crate) fn strip_stat_sum(packets: &mut Vec<SourcePacket>, key: &str) -> (f64
     (sum, stripped)
 }
 
+impl BuffBonus<'_> {
+    fn bind_effect(&mut self, buff: &crate::SkillStatSetRecord, id: &str, value: f64) -> bool {
+        let has = |ty| has_ci(&buff.skill_types, ty);
+        match id {
+            "curse_effect_+%" if has("AppliesCurse") => self.curse += value,
+            "curse_ignores_curse_limit" if value == 1. && has("AppliesCurse") => {
+                self.local.ignores_curse_limit = true;
+                self.local.add_modeled(1);
+            }
+            "aura_effect_+%" if has("Aura") || has("Banner") => self.aura += value,
+            "offering_spells_effect_+%" if has("Offering") => self.offering += value,
+            "support_buffed_heralds_buff_effect_+%_final" if has("Herald") => {
+                self.herald_mult *= (1. + value / 100.).max(0.);
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
 impl<'a> ResolveCtx<'a> {
     fn emit(
         &mut self,
@@ -2847,7 +2867,6 @@ impl<'a> ResolveCtx<'a> {
     ) -> BuffBonus<'a> {
         let pack = self.pack;
         let bf = owner.effect_id.as_str();
-        let has = |ty: &str| has_ci(&buff.skill_types, ty);
         let sets: Vec<_> = sups.into_values().collect();
         let host = meta.map(|a| eval_actor_rpn(&a.host.skill_types, &sets, false).0);
         let delivery = if sets.is_empty() {
@@ -2877,7 +2896,6 @@ impl<'a> ResolveCtx<'a> {
                 *active |= child;
             }
         }
-        let count = eligible.iter().filter(|&&ok| ok).count();
         let child = projected_grant(pack, buff);
         let child_links =
             child.map_or_default(|s| eval_actor_rpn(&delivery.types(s), &sets, false).0);
@@ -2891,9 +2909,19 @@ impl<'a> ResolveCtx<'a> {
             damaging_grant_links(pack, buff, &sets, &eligible, selected_grant, delivery);
         let buff_part_damages = has_damaging_part(pack, buff);
         let child_part_damages = child.is_some_and(|c| has_damaging_part(pack, c));
-        let lv_rec = self
-            .preview_buff_gem(owner, &sets, &eligible, &child_links, group_gem)
-            .record(pack, &buff.effect_id, 0, base_lvl);
+        // Reuse the unmodified slots for the cooldown preview and final binding.
+        let mut preview = group_gem.unwrap_or_default();
+        let count = eligible.iter().filter(|&&ok| ok).count();
+        let mut links = Vec::with_capacity(sets.len());
+        for (i, &set) in sets.iter().enumerate() {
+            let child_ok = child_links.get(i).copied().unwrap_or(false);
+            let slots = self.support_slots(set);
+            if eligible[i] || child_ok {
+                preview.preview_support(self.registry, owner, count, !eligible[i], &slots);
+            }
+            links.push((set, slots, eligible[i], child_ok));
+        }
+        let lv_rec = preview.record(pack, &buff.effect_id, 0, base_lvl);
         let buff_has_cd = lv_rec.is_some_and(|lv| lv.cooldown_ms > 0);
         let child_has_cd = child
             .zip(lv_rec)
@@ -2917,7 +2945,6 @@ impl<'a> ResolveCtx<'a> {
             .local
             .detect_charged_mark(buff, &sets, &eligible, pack)
             .map_or_default(|cm| eval_actor_rpn(&cm.skill_types, &sets, false).0);
-        let distance = self.out.scenario.enemy_distance.is_some();
         let has_martial = self.out.weapons.iter().any(|w| {
             crate::calc::weapon_context(self.out, w.slot)
                 .matches(TagMask::MARTIAL_WEAPON, TagMask::NONE)
@@ -2940,161 +2967,107 @@ impl<'a> ResolveCtx<'a> {
             && has_ci(&buff.skill_types, "InbuiltTrigger")
             && !has_any_cost(buff)
             && has_any_cost(owner);
-        for (i, (set, eligible)) in sets.into_iter().zip(eligible).enumerate() {
-            // Only links applicable to the mark affect this projection of the attack.
-            if granted_mark && !eligible {
-                if self.trace.0.is_some() {
-                    self.trace
-                        .record(&format!("buff_support:{bf}:{}", set.effect_id), || {
-                            SourceRoute::OutsideProjection {
-                                target: buff.effect_id.clone(),
-                            }
-                        });
-                }
-                continue;
-            }
+        for (i, (set, mut slots, eligible, child_ok)) in links.into_iter().enumerate() {
             let sup = set.effect_id.as_str();
             let instance = format!("buff_support:{bf}:{sup}");
+            let outside = || SourceRoute::OutsideProjection {
+                target: buff.effect_id.clone(),
+            };
+            // Only links applicable to the mark affect this projection of the attack.
+            if granted_mark && !eligible {
+                self.trace.record(&instance, outside);
+                continue;
+            }
+            let host_ok = host.as_ref().is_some_and(|ok| ok[i]);
+            let on_charged = charged_ok.get(i).copied().unwrap_or(false);
+            let child_damages = damaging_grants.iter().any(|claims| claims[i]);
             if delivery != gems::Delivery::default()
-                && !eligible
-                && !child_links.get(i).copied().unwrap_or(false)
-                && !damaging_grants.iter().any(|claims| claims[i])
-                && !host.as_ref().is_some_and(|ok| ok[i])
-                && !charged_ok.get(i).copied().unwrap_or(false)
+                && !(eligible || child_ok || child_damages || host_ok || on_charged)
             {
                 self.unsup.log0(instance, sup, "inapplicable_support");
                 continue;
             }
-            let level = pack.skill_level_slice(sup, 0).first();
-            let mut slots = collect_skill_slots(set, level);
             if slots.is_empty() {
                 self.unsup.log0(instance, sup, "empty_support_effect");
                 continue;
             }
-            if parent_mark_cost_only && LocalBonuses::is_cost_only_slots(self.registry, &slots) {
-                self.trace
-                    .record(&instance, || SourceRoute::OutsideProjection {
-                        target: buff.effect_id.clone(),
-                    });
+            let reg = self.registry;
+            if parent_mark_cost_only && LocalBonuses::is_cost_only_slots(reg, &slots) {
+                self.trace.record(&instance, outside);
                 continue;
             }
-            let before_n = slots.len();
-            if eligible {
-                bonus.local.bind_pairs(buff, set, &mut slots);
-            }
             let mut buff_flags = SupportBindings::default();
-            if slots.len() < before_n {
-                buff_flags.direct = true;
-            }
-            let after_buff_pairs = slots.len();
-            let child_ok = child_links.get(i).copied().unwrap_or(false);
-            if !slots.is_empty()
-                && let Some((child, local)) = &mut bonus.granted
-                && child_ok
-            {
-                local.bind_pairs(child, set, &mut slots);
-            }
             let mut child_flags = SupportBindings::default();
-            if slots.len() < after_buff_pairs {
-                child_flags.direct = true;
+            if eligible {
+                buff_flags.bind_pairs(&mut bonus.local, buff, set, &mut slots);
             }
-            let on_charged = charged_ok.get(i).copied().unwrap_or(false);
-            let shock_buff_ok =
-                on_charged && is_shock_window_player_buff(self.registry, set, &slots);
-            let hit_buff_support = has_ci(&set.allowed_skill_types, "Hit");
-            let child_player_ok = child.is_some_and(|s| {
-                child_ok
-                    && if hit_buff_support {
-                        can_hit(s)
-                    } else {
-                        sup != "SupportArcaneSurgePlayer" || has_any_cost(s)
-                    }
-            });
+            if child_ok
+                && !slots.is_empty()
+                && let Some((child, local)) = &mut bonus.granted
+            {
+                child_flags.bind_pairs(local, child, set, &mut slots);
+            }
+            let shock_buff_ok = on_charged && is_shock_window_player_buff(reg, set, &slots);
+            let granted = child.filter(|_| child_ok);
             let player_ok = if sup == "SupportBrittleArmourPlayer" {
                 // Both grants affect subsequent hits against the enemy, including other skills.
-                eligible && can_hit(buff) || child.is_some_and(|s| child_ok && can_hit(s))
+                eligible && can_hit(buff) || granted.is_some_and(can_hit)
             } else {
                 eligible
-                    || host.as_ref().is_some_and(|ok| ok[i])
+                    || host_ok
                     || shock_buff_ok
-                    || child_player_ok
+                    || granted.is_some_and(|s| {
+                        if has_ci(&set.allowed_skill_types, "Hit") {
+                            can_hit(s)
+                        } else {
+                            sup != "SupportArcaneSurgePlayer" || has_any_cost(s)
+                        }
+                    })
             };
             let mut player = Vec::new();
             let mut pending = Vec::new();
-            for slot in slots {
-                let (id, v) = (slot.stat_id.as_str(), slot.value);
-                if v == 0.0 {
-                    continue;
-                }
-                if self.registry.grants_player_buff(id) && player_ok {
+            let link = (
+                instance.as_str(),
+                self.out.scenario.enemy_distance.is_some(),
+            );
+            for slot in slots.into_iter().filter(|s| s.value != 0.) {
+                let (id, value) = (slot.stat_id.as_str(), slot.value);
+                let on_main = if player_ok && reg.grants_player_buff(id) {
                     player.push(slot);
-                    if eligible || !child_ok {
-                        buff_flags.direct = true;
-                    } else {
-                        child_flags.direct = true;
-                    }
-                } else if id == "curse_effect_+%" && eligible && has("AppliesCurse") {
-                    bonus.curse += v;
-                    buff_flags.direct = true;
-                } else if id == "curse_ignores_curse_limit"
-                    && v == 1.
-                    && eligible
-                    && has("AppliesCurse")
-                {
-                    bonus.local.ignores_curse_limit = true;
-                    bonus.local.add_modeled(1);
-                    buff_flags.direct = true;
-                } else if id == "aura_effect_+%" && eligible && (has("Aura") || has("Banner")) {
-                    bonus.aura += v;
-                    buff_flags.direct = true;
-                } else if id == "offering_spells_effect_+%" && eligible && has("Offering") {
-                    bonus.offering += v;
-                    buff_flags.direct = true;
-                } else if id == "support_buffed_heralds_buff_effect_+%_final"
-                    && eligible
-                    && has("Herald")
-                {
-                    bonus.herald_mult *= (1.0 + v / 100.0).max(0.0);
-                    buff_flags.direct = true;
+                    eligible || !child_ok
+                } else if eligible && bonus.bind_effect(buff, id, value) {
+                    true
                 } else if id == "skill_reserves_X_life_permyriad_per_spirit_instead_of_spirit"
                     && self.has_life_reserved_link(bf, sup)
                     || (eligible || child_ok)
                         && bonus
                             .gem
-                            .add_support_stat(self.registry, id, v, owner, count, !eligible)
-                    || !eligible
-                        && on_charged
-                        && bonus.local.bind_charged_mark_exposure(
-                            &slot,
-                            buff,
-                            self.registry,
-                            pack,
-                            (&instance, distance),
-                        )
+                            .add_support_stat(reg, id, value, owner, count, !eligible)
                 {
-                    if eligible || on_charged || !child_ok {
-                        buff_flags.direct = true;
-                    } else {
-                        child_flags.direct = true;
-                    }
+                    eligible || on_charged || !child_ok
+                } else if !eligible
+                    && on_charged
+                    && bonus
+                        .local
+                        .bind_charged_mark_exposure(&slot, buff, reg, pack, link)
+                {
+                    true
                 } else {
-                    let link = (instance.as_str(), distance);
                     let bound = eligible
-                        && buff_flags.bind(
-                            &mut bonus.local,
-                            &slot,
-                            buff,
-                            self.registry,
-                            pack,
-                            link,
-                        )
+                        && buff_flags.bind(&mut bonus.local, &slot, buff, reg, pack, link)
                         || child_ok
                             && bonus.granted.as_mut().is_some_and(|(child, local)| {
-                                child_flags.bind(local, &slot, child, self.registry, pack, link)
+                                child_flags.bind(local, &slot, child, reg, pack, link)
                             });
                     if !bound {
                         pending.push(slot);
                     }
+                    continue;
+                };
+                if on_main {
+                    buff_flags.direct = true;
+                } else {
+                    child_flags.direct = true;
                 }
             }
             buff_flags.finish_costs(&mut bonus.local, &instance);
@@ -3102,7 +3075,8 @@ impl<'a> ResolveCtx<'a> {
                 child_flags.finish_costs(local, &instance);
             }
             let player_bound = !player.is_empty();
-            let child_damages = damaging_grants.iter().any(|links| links[i]);
+            let main_hit = (instance.as_str(), buff_part_damages || child_damages);
+            let child_hit = (instance.as_str(), child_part_damages || child_damages);
             for slot in pending {
                 let bound_inert = shock_buff_ok
                     && player_bound
@@ -3112,24 +3086,17 @@ impl<'a> ResolveCtx<'a> {
                             &mut bonus.local,
                             &slot,
                             buff,
-                            self.registry,
+                            reg,
                             pack,
-                            (&instance, buff_part_damages || child_damages),
+                            main_hit,
                         )
                     || child_ok
                         && bonus.granted.as_mut().is_some_and(|(child, local)| {
-                            child_flags.bind_companion(
-                                local,
-                                &slot,
-                                child,
-                                self.registry,
-                                pack,
-                                (&instance, child_part_damages || child_damages),
-                            )
+                            child_flags.bind_companion(local, &slot, child, reg, pack, child_hit)
                         });
                 if !bound_inert {
                     self.unsup.unbound(
-                        instance.clone(),
+                        &instance,
                         &slot.stat_id,
                         slot.value,
                         "unmodeled_buff_support",
@@ -3155,36 +3122,8 @@ impl<'a> ResolveCtx<'a> {
         bonus
     }
 
-    fn preview_buff_gem(
-        &self,
-        owner: &crate::SkillStatSetRecord,
-        sets: &[&crate::SkillStatSetRecord],
-        eligible: &[bool],
-        child_links: &[bool],
-        group_gem: Option<gems::Bonus>,
-    ) -> gems::Bonus {
-        let mut gem = group_gem.unwrap_or_default();
-        let count = eligible.iter().filter(|&&ok| ok).count();
-        for (i, (set, &ok)) in sets.iter().zip(eligible).enumerate() {
-            let child_ok = child_links.get(i).copied().unwrap_or(false);
-            if !ok && !child_ok {
-                continue;
-            }
-            let level = self.pack.skill_level_slice(&set.effect_id, 0).first();
-            for slot in collect_skill_slots(set, level) {
-                if slot.value != 0.0 && !self.registry.grants_player_buff(&slot.stat_id) {
-                    gem.add_support_stat(
-                        self.registry,
-                        &slot.stat_id,
-                        slot.value,
-                        owner,
-                        count,
-                        !ok,
-                    );
-                }
-            }
-        }
-        gem
+    fn support_slots(&self, set: &crate::SkillStatSetRecord) -> Vec<StatSlot> {
+        collect_skill_slots(set, self.pack.skill_level_slice(&set.effect_id, 0).first())
     }
 
     fn has_life_reserved_link(&self, bf: &str, sup: &str) -> bool {

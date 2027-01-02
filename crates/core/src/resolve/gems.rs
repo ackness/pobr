@@ -565,6 +565,22 @@ impl Bonus {
         }
     }
 
+    pub(super) fn preview_support(
+        &mut self,
+        registry: &BindingRegistry,
+        owner: &Skill,
+        count: usize,
+        require_match: bool,
+        slots: &[crate::StatSlot],
+    ) {
+        for slot in slots {
+            let (id, value) = (slot.stat_id.as_str(), slot.value);
+            if value != 0. && !registry.grants_player_buff(id) {
+                self.add_support_stat(registry, id, value, owner, count, require_match);
+            }
+        }
+    }
+
     pub fn add_support_stat(
         &mut self,
         registry: &BindingRegistry,
@@ -1041,7 +1057,18 @@ impl<'a> ResolveCtx<'a> {
             };
             let sets: Vec<_> = supports.into_values().collect();
             let (eligible, _) = eval_actor_rpn(&owner.skill_types, &sets, false);
-            *bonus = self.preview_buff_gem(owner, &sets, &eligible, &[], Some(*bonus));
+            let count = eligible.iter().filter(|&&ok| ok).count();
+            for (set, ok) in sets.into_iter().zip(eligible) {
+                if ok {
+                    bonus.preview_support(
+                        self.registry,
+                        owner,
+                        count,
+                        false,
+                        &self.support_slots(set),
+                    );
+                }
+            }
         }
     }
 

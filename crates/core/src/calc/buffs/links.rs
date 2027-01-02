@@ -51,6 +51,18 @@ pub(crate) struct SupportBindings {
 }
 
 impl SupportBindings {
+    pub fn bind_pairs(
+        &mut self,
+        local: &mut LocalBonuses,
+        target: &SkillStatSetRecord,
+        support: &SkillStatSetRecord,
+        slots: &mut Vec<StatSlot>,
+    ) {
+        let before = slots.len();
+        local.bind_pairs(target, support, slots);
+        self.direct |= slots.len() < before;
+    }
+
     pub fn bound(&self) -> bool {
         self.direct || self.hit || self.cost
     }
@@ -229,7 +241,7 @@ impl LocalBonuses {
             && self.exposure_links.is_empty()
     }
 
-    pub fn bind_pairs(
+    fn bind_pairs(
         &mut self,
         owner: &SkillStatSetRecord,
         support: &SkillStatSetRecord,
