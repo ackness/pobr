@@ -6,20 +6,54 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 impl ModView<'_> {
+    fn base_projectiles(self, ctx: T, fallback: f64) -> f64 {
+        let count = self.base(K::BaseProjectiles, ctx);
+        if count > 0. { count } else { fallback }
+    }
+
+    fn projectile_bonuses(self, ctx: T) -> (f64, f64) {
+        let extra = self.base(K::ExtraProjectileChance, ctx).max(0.) / 100.;
+        let double = self.base(K::DoubleProjectilesChance, ctx).clamp(0., 100.) / 100.;
+        (extra, double)
+    }
+
     pub(super) fn projectile_count(self, ctx: T, fallback: f64) -> f64 {
-        if !ctx.matches(T::PROJECTILE_NUMBER, T::NONE) {
+        if !ctx.contains(T::PROJECTILE_NUMBER) {
             return fallback;
         }
-        let count = self.base(K::BaseProjectiles, ctx);
-        let base = if count > 0. { count } else { fallback };
-        if ctx.matches(T::FIXED_PROJECTILES, T::NONE) {
+        let base = self.base_projectiles(ctx, fallback);
+        if ctx.contains(T::FIXED_PROJECTILES) {
             return base;
         }
-        let extra =
-            self.base(K::ExtraProjectileChance, ctx).max(0.) / 100. + self.snap.impact.extra_volley;
-        let fired = self.eval(K::ExtraProjectiles, ctx, base + extra).max(0.);
-        let double_chance = self.base(K::DoubleProjectilesChance, ctx).clamp(0., 100.) / 100.;
-        fired * (1. + double_chance)
+        let (extra, double) = self.projectile_bonuses(ctx);
+        let bonus = extra + self.snap.impact.extra_volley;
+        self.eval(K::ExtraProjectiles, ctx, base + bonus).max(0.) * (1. + double)
+    }
+
+    // Embers cap each volley separately. Nova is ineligible for these skills.
+    pub(crate) fn ember_volleys(self, ctx: T, mut visit: impl FnMut(f64, f64)) {
+        fn outcomes(p: f64, base: f64, boosted: f64) -> impl Iterator<Item = (f64, f64)> {
+            let normal = (p < 1.).then_some((1. - p, base));
+            let extra = if p <= 0. { None } else { Some((p, boosted)) };
+            normal.into_iter().chain(extra)
+        }
+        let base = self.base_projectiles(ctx, 1.);
+        if !ctx.matches(T::PROJECTILE_NUMBER, T::FIXED_PROJECTILES) {
+            return visit(1., base);
+        }
+        let (extra, double) = self.projectile_bonuses(ctx);
+        let guaranteed = extra.floor();
+        let base = base + guaranteed;
+        let volley = self.base(K::ExtraVolleyChance(2), ctx).clamp(0., 100.) / 100.;
+        // Roll +1 and +2 before rounding the modified count, then roll doubling.
+        for (p_one, n) in outcomes(extra - guaranteed, base, base + 1.) {
+            for (p_two, n) in outcomes(volley, n, n + 2.) {
+                let count = self.eval(K::ExtraProjectiles, ctx, n).floor().max(0.);
+                for (p_double, n) in outcomes(double, count, count * 2.) {
+                    visit(p_one * p_two * p_double, n);
+                }
+            }
+        }
     }
 
     fn projectile_speed_inc(self, ctx: T) -> f64 {
