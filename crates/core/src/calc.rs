@@ -36,9 +36,7 @@ mod skill;
 pub(crate) use skill::SkillCosts;
 mod survival;
 
-pub(crate) use actors::{
-    ActorInputs, LocalWeaponMods, SettledWeapon, has_puppet_consumer, weapon_context,
-};
+pub(crate) use actors::{ActorInputs, LocalWeaponMods, SettledWeapon, weapon_context};
 pub use minions::MinionSpec;
 pub(crate) use mod_store::{ModStore, ModView, StatSnapshot, eval_tags};
 pub use projectiles::{Arrow, ProjectilePath};
@@ -967,55 +965,108 @@ pub(crate) fn area_radius(base_dm: f64, area: f64) -> f64 {
     (base_dm * (area.sqrt() * 100.).floor() / 100.).floor() / 10.
 }
 
-fn init_snapshot(
-    build: &BuildSpec,
-    pack: Option<&crate::GamePack>,
-    skills: &crate::resolve::SkillInputs,
-    ctx: TagMask,
-    gate: &mut CoverageGate,
-) -> StatSnapshot {
-    let mut initial = StatSnapshot::from_build(build, pack);
-    if skills.is_detonation_hit
-        || (pack.is_none()
-            && crate::resolve::has_ci(&build.active_skill_types, "DetonatesAfterTime")
-            && build.hit_context(ctx).matches(TagMask::AREA, TagMask::SLAM))
-    {
-        initial.conditions.insert(ConditionKey::DetonationHit);
-    }
-    if skills.buffs.iter().filter(|b| b.offering.is_some()).count() >= 2 {
-        initial
-            .conditions
-            .insert(ConditionKey::TwoDifferentActiveOfferings);
-    }
-    if ctx.matches(TagMask::CHANNEL, TagMask::NONE)
-        || initial.var(ScenarioVar::ChannellingSeconds) > 0.
-    {
-        initial.conditions.insert(ConditionKey::Channelling);
-    }
-    buffs::marks::validate(
-        &skills.buffs,
-        &build.scenario,
-        &mut initial,
-        &mut gate.unsupported,
-    );
-    buffs::remnants::validate(&skills.buffs, &mut initial, &mut gate.unsupported);
-    if initial.vars.contains_key(&ScenarioVar::ConfluxElement)
-        && !skills.buffs.iter().any(|b| b.local.conflux.is_some())
-    {
-        gate.unsupported.log0(
-            "scenario",
-            crate::resolve::CONFLUX_DAMAGE,
-            "missing_buff_source",
-        );
-    }
-    initial
-}
-
 #[derive(Clone, Copy)]
 struct PipelineCtx<'a> {
     build: &'a BuildSpec,
     pack: Option<&'a crate::GamePack>,
     ctx: TagMask,
+    elements: TagMask,
+}
+
+impl<'a> PipelineCtx<'a> {
+    fn new(build: &'a BuildSpec, pack: Option<&'a crate::GamePack>) -> Self {
+        Self {
+            build,
+            pack,
+            ctx: build_skill_ctx(build, None),
+            elements: skill_elem_mask(&build.active_skill_types),
+        }
+    }
+
+    /// Element tags apply to skill modifiers. Individual damage types use their own contexts.
+    fn skill_tags(self) -> TagMask {
+        self.ctx | self.elements
+    }
+
+    fn prepare_actors(
+        self,
+        resolved: &mut ResolvedBuild,
+        registry: &BindingRegistry,
+        skills: &crate::resolve::SkillInputs,
+        flasks: &[flasks::Equipped<'_>],
+    ) -> (ActorInputs, StatSnapshot) {
+        let Self {
+            build, pack, ctx, ..
+        } = self;
+        let gate = &mut resolved.coverage_gate;
+        let mut initial = StatSnapshot::from_build(build, pack);
+        if skills.is_detonation_hit
+            || (pack.is_none()
+                && crate::resolve::has_ci(&build.active_skill_types, "DetonatesAfterTime")
+                && build.hit_context(ctx).matches(TagMask::AREA, TagMask::SLAM))
+        {
+            initial.conditions.insert(ConditionKey::DetonationHit);
+        }
+        if skills.buffs.iter().filter(|b| b.offering.is_some()).count() >= 2 {
+            initial
+                .conditions
+                .insert(ConditionKey::TwoDifferentActiveOfferings);
+        }
+        if ctx.matches(TagMask::CHANNEL, TagMask::NONE)
+            || initial.var(ScenarioVar::ChannellingSeconds) > 0.
+        {
+            initial.conditions.insert(ConditionKey::Channelling);
+        }
+        buffs::marks::validate(
+            &skills.buffs,
+            &build.scenario,
+            &mut initial,
+            &mut gate.unsupported,
+        );
+        buffs::remnants::validate(&skills.buffs, &mut initial, &mut gate.unsupported);
+        if initial.vars.contains_key(&ScenarioVar::ConfluxElement)
+            && !skills.buffs.iter().any(|b| b.local.conflux.is_some())
+        {
+            gate.unsupported.log0(
+                "scenario",
+                crate::resolve::CONFLUX_DAMAGE,
+                "missing_buff_source",
+            );
+        }
+
+        // Reuse validated equipment so flasks and ambiguous charm slots cannot grant life.
+        initial.equipped_charms = flasks
+            .iter()
+            .filter(|f| f.slot == SlotKind::Charm)
+            .count()
+            .min(6) as f64;
+        // A charm still occupies its slot when its rolls cannot be attributed.
+        let occupied = build
+            .equipped_bases
+            .iter()
+            .filter(|(slot, id)| {
+                *slot == SlotKind::Charm
+                    && pack.is_none_or(|p| {
+                        p.base_item(id)
+                            .is_some_and(|b| crate::resolve::base_fits_slot(*slot, b))
+                    })
+            })
+            .count();
+        initial.empty_charm_slots = (resolved.charm_slots.clamp(0., 6.) - occupied as f64).max(0.);
+
+        let actors =
+            actors::stage2_actor_inputs(self, resolved, registry, flasks, &initial, skills);
+        initial.select_max_charges(&actors.mods, build.use_max_charges);
+        if let Some(hand) = actors
+            .settled_weapons
+            .iter()
+            .find(|w| w.slot == SlotKind::WeaponMain)
+        {
+            initial.main_hand_damage = [hand.base_min, hand.base_max];
+        }
+
+        (actors, initial)
+    }
 }
 
 fn settle_post_survival_bonuses(
@@ -1203,7 +1254,7 @@ fn settle_pre_hit_state(
     settle_barrage_and_ash(build, actors, snap, ctx, apply_barrage);
 
     let player = actors.mods.view(TargetSel::Player, snap);
-    player.event_rewards(ctx, build, skill_use);
+    player.event_rewards(pctx, skill_use);
     if let Some((id, _)) = &build.skill_level {
         player.kill_charges(id, flasks, skill_use);
     }
@@ -1243,8 +1294,7 @@ fn settle_pre_hit_state(
         && ctx.matches(TagMask::SLAM | TagMask::FISSURE, TagMask::NONE)
         && let Some(&raw) = snap.vars.get(&ScenarioVar::EarthenPillars)
     {
-        let skill_tags = ctx | skill_elem_mask(&build.active_skill_types);
-        let max_pillars = player.skill_limit(skill_tags, limit);
+        let max_pillars = player.skill_limit(pctx.skill_tags(), limit);
         snap.vars.insert(
             ScenarioVar::EarthenPillars,
             raw.floor().clamp(0., max_pillars),
@@ -1373,51 +1423,11 @@ pub(crate) fn evaluate_pipeline(
     let mut resolved = stage1_resolve(build, registry, pack, &mut flasks, &mut skills.buffs);
     resolved.coverage_gate.unsupported.extend(conflicts);
 
-    let ctx = build_skill_ctx(build, None);
-    let pctx = PipelineCtx { build, pack, ctx };
-    let mut initial = init_snapshot(build, pack, &skills, ctx, &mut resolved.coverage_gate);
-    // Reuse validated equipment so flasks and ambiguous charm slots cannot grant life.
-    initial.equipped_charms = flasks
-        .iter()
-        .filter(|f| f.slot == SlotKind::Charm)
-        .count()
-        .min(6) as f64;
-    // A charm still occupies its slot when its rolls cannot be attributed.
-    let occupied = build
-        .equipped_bases
-        .iter()
-        .filter(|(slot, id)| {
-            *slot == SlotKind::Charm
-                && pack.is_none_or(|p| {
-                    p.base_item(id)
-                        .is_some_and(|b| crate::resolve::base_fits_slot(*slot, b))
-                })
-        })
-        .count();
-    initial.empty_charm_slots = (resolved.charm_slots.clamp(0., 6.) - occupied as f64).max(0.);
-    let actors = actors::stage2_actor_inputs(
-        build,
-        &mut resolved,
-        registry,
-        pack,
-        &flasks,
-        ctx,
-        &initial,
-        &skills.buffs,
-        skills.aura_eff,
-        skills.tactician_buff.as_deref(),
-    );
-    initial.select_max_charges(&actors.mods, build.use_max_charges);
-    if let Some(hand) = actors
-        .settled_weapons
-        .iter()
-        .find(|w| w.slot == SlotKind::WeaponMain)
-    {
-        initial.main_hand_damage = [hand.base_min, hand.base_max];
-    }
-
+    let pctx = PipelineCtx::new(build, pack);
+    let ctx = pctx.ctx;
+    let (actors, initial) = pctx.prepare_actors(&mut resolved, registry, &skills, &flasks);
     let (mut survival, mut snap, mut flasks) = survival::evaluate_survival(
-        build,
+        pctx,
         &actors,
         initial,
         flasks,
@@ -1425,7 +1435,6 @@ pub(crate) fn evaluate_pipeline(
         resolved.shade,
         &mut resolved.coverage_gate,
     );
-    snap.max_ward = survival.max_ward;
 
     if let Some((_, recoup)) = skills.active_companion
         && let Some(redirect) = &survival.companion_redirect
@@ -1505,12 +1514,11 @@ pub(crate) fn evaluate_pipeline(
         &mut resolved.coverage_gate,
     );
 
-    let skill_tags = ctx | skill_elem_mask(&build.active_skill_types);
+    let skill_tags = pctx.skill_tags();
     let pass = ActionPass {
         pctx,
         actors: &actors,
         survival: &survival,
-        skill_tags,
     };
     // Compare the same socketed setup before Barrage empowers this use. The
     // other sources of EmpoweredAttack and the selected scenario stay intact.
@@ -1589,7 +1597,7 @@ pub(crate) fn evaluate_pipeline(
     );
 
     let ailments =
-        ailments::compute_ailments_dot(build, &actors, &snap, &hits, &rates, &mut skill_use);
+        ailments::compute_ailments_dot(pctx, &actors, &snap, &hits, &rates, &mut skill_use);
     let break_power = player.base(
         ModKey::Charge(crate::rules::Charge::EndurancePerPowerOnFullArmourBreak),
         TagMask::NONE,
@@ -2722,7 +2730,7 @@ fn apply_xbow_reload_cap(
 }
 
 fn stage4_rates(
-    build: &BuildSpec,
+    pctx: PipelineCtx<'_>,
     actors: &ActorInputs,
     snap: &StatSnapshot,
     hits: &HandHits,
@@ -2732,7 +2740,9 @@ fn stage4_rates(
 ) -> Rates {
     let p = actors.mods.view(TargetSel::Player, snap);
     let skill_ctx = hits.skill_ctx;
-    let elements = skill_elem_mask(&build.active_skill_types);
+    let PipelineCtx {
+        build, elements, ..
+    } = pctx;
     let speed =
         |ctx: TagMask| p.action_speed(ctx | elements, ctx.matches(TagMask::SPELL, TagMask::NONE));
 

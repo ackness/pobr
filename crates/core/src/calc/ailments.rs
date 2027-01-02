@@ -591,8 +591,7 @@ struct BleedPoisonChances {
 impl BleedPoisonChances {
     fn new(acx: &AilmentCtx<'_>, bld_ctx: TagMask, psn_ctx: TagMask) -> Self {
         Self {
-            bleed_terms: acx
-                .chance_terms(bld_ctx | super::skill_elem_mask(&acx.build.active_skill_types)),
+            bleed_terms: acx.chance_terms(bld_ctx),
             poison_terms: acx.chance_terms(psn_ctx),
             bleed_from_poison: acx.flag(FlagId::BleedBecomesPoison),
             poison_from_bleed: acx.flag(FlagId::PoisonBecomesBleed),
@@ -1148,13 +1147,14 @@ fn settle_skill_dots_and_decay(acx: &AilmentCtx<'_>, report: &mut BTreeMap<Strin
 }
 
 pub(super) fn compute_ailments_dot(
-    build: &BuildSpec,
+    pctx: super::PipelineCtx<'_>,
     actors: &ActorInputs,
     snap: &StatSnapshot,
     hits: &HandHits,
     rates: &Rates,
     report: &mut BTreeMap<String, f64>,
 ) -> AilmentsDot {
+    let build = pctx.build;
     let acx = AilmentCtx::new(build, actors, snap, hits, rates);
     let [ign_ctx, bld_ctx, psn_ctx, shk_ctx] = [
         TagMask::IGNITE,
@@ -1163,7 +1163,7 @@ pub(super) fn compute_ailments_dot(
         TagMask::SHOCK,
     ]
     .map(|kind| acx.skill_ctx | kind.ailment_ctx());
-    let bp = BleedPoisonChances::new(&acx, bld_ctx, psn_ctx);
+    let bp = BleedPoisonChances::new(&acx, bld_ctx | pctx.elements, psn_ctx);
 
     report_cold_and_shock_caps(&acx, shk_ctx, report);
     let (bleed_dps, bleed_chance, bleed_duration) = settle_bleed(&acx, bld_ctx, bp, report);

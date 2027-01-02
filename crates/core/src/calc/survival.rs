@@ -171,50 +171,6 @@ fn shade_redirect(
     (passive.clamp(0., 1.), first)
 }
 
-fn has_arcane_surge(
-    build: &BuildSpec,
-    mods: &ModStore,
-    snap: &StatSnapshot,
-    buffs: &[BuffInput],
-    spent: f64,
-    on_crit: f64,
-) -> bool {
-    use {FlagId as F, ModKey as K, TagMask as TM};
-    let p = mods.view(TargetSel::Player, snap);
-    if p.flag(F::GrantArcaneSurge, TM::NONE) {
-        return true;
-    }
-    let recent_crit = snap.has_cond(ConditionKey::Within(
-        crate::ScenarioVar::SecondsSinceCrit,
-        8,
-    ));
-    if on_crit == 1. && recent_crit {
-        return true;
-    }
-    if snap.max_mana <= 0. {
-        return false;
-    }
-    if spent > 0. && snap.within(crate::ScenarioVar::SecondsSinceSpendingMaxMana, 8.) {
-        return true;
-    }
-    let main_ctx =
-        super::build_skill_ctx(build, None) | super::skill_elem_mask(&build.active_skill_types);
-    let main_dur = p.duration_mult(main_ctx);
-    let main_linked = p
-        .entries(K::Flag(F::GrantArcaneSurge), TM::MANA)
-        .filter(|e| e.req == TM::MANA)
-        .any(|e| match e.tags.as_slice() {
-            [crate::ModTag::During(clock)] => snap.within(*clock, e.val * main_dur),
-            _ => p.entry_value(e).is_some_and(|v| v != 0.0),
-        });
-    main_linked
-        || buffs.iter().any(|b| {
-            b.arcane_surge_seconds(mods, snap).is_some_and(|s| {
-                snap.within(crate::ScenarioVar::SecondsSinceSupportedManaThreshold, s)
-            })
-        })
-}
-
 #[derive(Default, Clone, Copy)]
 struct Keystones {
     ci: bool,
@@ -440,6 +396,8 @@ struct ResistMitigation {
 /// ordering on `StatSnapshot` while avoiding intermediate struct copying.
 struct SurvivalPass<'a> {
     build: &'a BuildSpec,
+    ctx: TagMask,
+    skill_tags: TagMask,
     actors: &'a ActorInputs,
     mods: &'a ModStore,
     snap: StatSnapshot,
@@ -450,13 +408,15 @@ struct SurvivalPass<'a> {
 
 impl<'a> SurvivalPass<'a> {
     fn new(
-        build: &'a BuildSpec,
+        pctx: super::PipelineCtx<'a>,
         actors: &'a ActorInputs,
         snap: StatSnapshot,
         gate: &'a mut crate::CoverageGate,
     ) -> Self {
         Self {
-            build,
+            build: pctx.build,
+            ctx: pctx.ctx,
+            skill_tags: pctx.skill_tags(),
             actors,
             mods: &actors.mods,
             snap,
@@ -567,9 +527,9 @@ impl<'a> SurvivalPass<'a> {
         buffs: &[BuffInput],
     ) {
         use {FlagId as F, ItemCategory as Cat, ModKey as K, TagMask as TM};
-        let skill_ctx = super::build_skill_ctx(self.build, None);
-        let has_puppet = super::has_puppet_consumer(self.build, buffs, skill_ctx);
-        self.snap.settle_stacks(self.mods, buffs, has_puppet);
+        let skill_ctx = self.ctx;
+        self.snap
+            .settle_stacks(self.mods, buffs, self.actors.has_puppet_consumer);
         let [
             mut body,
             mut helmet,
@@ -917,6 +877,42 @@ impl<'a> SurvivalPass<'a> {
         (self.snap.armour, self.snap.evasion) = (self.s.armour_raw, evasion);
     }
 
+    fn has_arcane_surge(&self, buffs: &[BuffInput], spent: f64, on_crit: f64) -> bool {
+        use {FlagId as F, ModKey as K, TagMask as TM};
+        let p = self.player();
+        let snap = p.snap;
+        if p.flag(F::GrantArcaneSurge, TM::NONE) {
+            return true;
+        }
+        let recent_crit = snap.has_cond(ConditionKey::Within(
+            crate::ScenarioVar::SecondsSinceCrit,
+            8,
+        ));
+        if on_crit == 1. && recent_crit {
+            return true;
+        }
+        if snap.max_mana <= 0. {
+            return false;
+        }
+        if spent > 0. && snap.within(crate::ScenarioVar::SecondsSinceSpendingMaxMana, 8.) {
+            return true;
+        }
+        let main_dur = p.duration_mult(self.skill_tags);
+        let main_linked = p
+            .entries(K::Flag(F::GrantArcaneSurge), TM::MANA)
+            .filter(|e| e.req == TM::MANA)
+            .any(|e| match e.tags.as_slice() {
+                [crate::ModTag::During(clock)] => snap.within(*clock, e.val * main_dur),
+                _ => p.entry_value(e).is_some_and(|v| v != 0.0),
+            });
+        main_linked
+            || buffs.iter().any(|b| {
+                b.arcane_surge_seconds(self.mods, snap).is_some_and(|s| {
+                    snap.within(crate::ScenarioVar::SecondsSinceSupportedManaThreshold, s)
+                })
+            })
+    }
+
     fn settle_surge_and_archon(&mut self, buffs: &[BuffInput], max_mana: f64) {
         use {FlagId as F, ModKey as K, TagMask as TM};
         let p = self.player();
@@ -927,7 +923,7 @@ impl<'a> SurvivalPass<'a> {
             .map(|m| m.val)
             .reduce(f64::min)
             .unwrap_or_default();
-        if has_arcane_surge(self.build, self.mods, &self.snap, buffs, spent, on_crit) {
+        if self.has_arcane_surge(buffs, spent, on_crit) {
             self.snap.conditions.insert(ConditionKey::ArcaneSurge);
         }
         for (name, threshold) in [
@@ -1040,12 +1036,10 @@ impl<'a> SurvivalPass<'a> {
         // A depleted Leyline dissipates. The ward drain is a loss, not a skill cost.
         self.snap
             .set_condition(ConditionKey::OnLeyline, self.s.drain > 0.);
-        let skill_tags = super::build_skill_ctx(self.build, None)
-            | super::skill_elem_mask(&self.build.active_skill_types);
         self.snap.settle_overflowing_chalice(
             self.mods,
             buffs,
-            skill_tags,
+            self.skill_tags,
             self.build.skill_cooldown_ms,
         );
         let uses = flasks::settle_all(
@@ -1088,10 +1082,9 @@ impl<'a> SurvivalPass<'a> {
             );
             return;
         }
-        let ctx = super::build_skill_ctx(self.build, None);
         let var = crate::ScenarioVar::SkillLifeCost;
         let rows = self.mods.view(TargetSel::Player, &self.snap).costs(
-            ctx,
+            self.ctx,
             costs,
             self.build.skill_cost_multiplier,
             self.snap.vars.get(&var).copied(),
@@ -1755,7 +1748,7 @@ impl<'a> SurvivalPass<'a> {
 }
 
 pub(super) fn evaluate_survival(
-    build: &BuildSpec,
+    pctx: super::PipelineCtx<'_>,
     actors: &ActorInputs,
     snap: StatSnapshot,
     mut items: Vec<flasks::Equipped<'_>>,
@@ -1763,11 +1756,11 @@ pub(super) fn evaluate_survival(
     active_shade: Option<Shade>,
     gate: &mut crate::CoverageGate,
 ) -> (Survival, StatSnapshot, Vec<FlaskReport>) {
-    let mut pass = SurvivalPass::new(build, actors, snap, gate);
+    let mut pass = SurvivalPass::new(pctx, actors, snap, gate);
     pass.stage1_equipment_and_flags(&mut items, &skills.buffs);
     // Equipment, charm and attribute conditions can change limits used by defences.
     pass.snap
-        .select_max_charges(pass.mods, build.use_max_charges);
+        .select_max_charges(pass.mods, pctx.build.use_max_charges);
     pass.stage2_pools_and_defences(skills);
     let reports = pass.stage3_costs_ward_and_flasks(items, &skills.buffs);
     pass.stage4_mitigation_and_recovery(skills, active_shade);

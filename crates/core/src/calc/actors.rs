@@ -14,8 +14,8 @@ use crate::types::{DamageType, SlotKind, SourceInstanceId, StatSlot};
 
 use super::{
     BuildSpec, ModStore, PKT_ACTIVE, PKT_MINION, PKT_PLAYER, PKT_REJECTED, PKT_SKILL_SRC,
-    ResolvedBuild, StatSnapshot, WeaponSpec, buffs, charges, eval_tags, hit, is_pos_finite,
-    minions, mod_store, skill_charges, skill_elem_mask,
+    PipelineCtx, ResolvedBuild, StatSnapshot, WeaponSpec, buffs, charges, eval_tags, hit,
+    is_pos_finite, minions, mod_store, skill_charges,
 };
 
 type ArchonGrants = crate::plugins::archon::Grants;
@@ -27,6 +27,7 @@ pub(crate) struct ActorInputs {
     pub settled_squire_weapons: Vec<SettledWeapon>,
     pub archon_duration: Option<f64>,
     pub has_charm_buff: bool,
+    pub(super) has_puppet_consumer: bool,
     pub mods: ModStore,
 }
 
@@ -252,14 +253,15 @@ struct ActorBuildCtx<'a> {
 
 impl<'a> ActorBuildCtx<'a> {
     fn new(
-        build: &'a BuildSpec,
+        pctx: PipelineCtx<'a>,
         resolved: &'a ResolvedBuild,
-        pack: Option<&'a crate::GamePack>,
-        ctx: TagMask,
         init_snap: &'a StatSnapshot,
-        buffs: &'a [buffs::BuffInput],
-        tactician_totem_buff: Option<&'a str>,
+        skills: &'a crate::resolve::SkillInputs,
     ) -> Self {
+        let PipelineCtx {
+            build, pack, ctx, ..
+        } = pctx;
+        let buffs = &skills.buffs;
         let action_limit = resolved.action.and_then(Action::limit_scope);
         let limited = resolved.limit.is_some()
             || resolved.shade.is_some_and(|s| s.limited)
@@ -308,10 +310,10 @@ impl<'a> ActorBuildCtx<'a> {
             global_double_charges: charges::double_effect_kinds(build, resolved, buffs, false),
             action_limit,
             limited,
-            skill_tags: ctx | skill_elem_mask(&build.active_skill_types),
+            skill_tags: pctx.skill_tags(),
             main_has_infernal_legion,
             any_pack_has_infernal_legion,
-            tactician_totem_buff,
+            tactician_totem_buff: skills.tactician_buff.as_deref(),
         }
     }
 
@@ -1971,30 +1973,21 @@ fn inject_shapeshift_form_bonuses(build: &BuildSpec, snap: &StatSnapshot, mods: 
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn stage2_actor_inputs(
-    build: &BuildSpec,
+    pctx: PipelineCtx<'_>,
     resolved: &mut ResolvedBuild,
     registry: &crate::BindingRegistry,
-    pack: Option<&crate::GamePack>,
     flasks: &[super::flasks::Equipped<'_>],
-    ctx: TagMask,
     init_snap: &StatSnapshot,
-    buffs: &[buffs::BuffInput],
-    aura_eff: f64,
-    tactician_totem_buff: Option<&str>,
+    skills: &crate::resolve::SkillInputs,
 ) -> ActorInputs {
+    let PipelineCtx {
+        build, pack, ctx, ..
+    } = pctx;
+    let buffs = &skills.buffs;
     let mut router = ActorRouter::new(build, pack, std::mem::take(&mut resolved.coverage_gate));
     {
-        let acx = ActorBuildCtx::new(
-            build,
-            resolved,
-            pack,
-            ctx,
-            init_snap,
-            buffs,
-            tactician_totem_buff,
-        );
+        let acx = ActorBuildCtx::new(pctx, resolved, init_snap, skills);
         for &(raw_slot, pkt_flags, group, ref bound) in &resolved.effects {
             router.process_effect(&acx, raw_slot, pkt_flags, group, bound);
         }
@@ -2012,15 +2005,18 @@ pub(super) fn stage2_actor_inputs(
     if let Some((_, grants)) = archon_grants {
         inject_archon_grants(&mut router.mods, grants);
     }
-    router.inject_tactician_aura(aura_eff, pack, registry, &mut resolved.buff_conds);
+    router.inject_tactician_aura(skills.aura_eff, pack, registry, &mut resolved.buff_conds);
     let has_charm_buff =
         router.inject_charm_buffs(build, pack, registry, flasks, init_snap, resolved);
     resolved.coverage_gate = router.gate;
+    let has_puppet_consumer = build.minion.is_some()
+        || buffs.iter().any(|b| b.pack.is_some())
+        || ctx.contains(TagMask::COMMAND);
     buffs::inject_actor_buffs(
         &mut router.mods,
         init_snap,
         buffs,
-        has_puppet_consumer(build, buffs, ctx),
+        has_puppet_consumer,
         &mut resolved.coverage_gate,
     );
     inject_shapeshift_form_bonuses(build, init_snap, &mut router.mods);
@@ -2039,6 +2035,7 @@ pub(super) fn stage2_actor_inputs(
         settled_squire_weapons,
         archon_duration,
         has_charm_buff,
+        has_puppet_consumer,
         mods: router.mods,
     }
 }
@@ -2178,16 +2175,6 @@ fn is_buff_owned_surge(
         && key == ModKey::Flag(FlagId::GrantArcaneSurge)
         && req == TagMask::MANA
         && buffs.iter().any(|b| b.local.arcane_surge_ms.is_some())
-}
-
-pub(crate) fn has_puppet_consumer(
-    build: &BuildSpec,
-    buffs: &[buffs::BuffInput],
-    ctx: TagMask,
-) -> bool {
-    build.minion.is_some()
-        || buffs.iter().any(|b| b.pack.is_some())
-        || ctx.matches(TagMask::COMMAND, TagMask::NONE)
 }
 
 pub(crate) fn weapon_context(build: &BuildSpec, weapon_slot: SlotKind) -> TagMask {

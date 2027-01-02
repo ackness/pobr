@@ -43,7 +43,6 @@ pub(super) struct ActionPass<'a> {
     pub pctx: PipelineCtx<'a>,
     pub actors: &'a ActorInputs,
     pub survival: &'a Survival,
-    pub skill_tags: TagMask,
 }
 
 pub(super) struct PlayerAction {
@@ -63,12 +62,7 @@ impl ActionPass<'_> {
         skill_use: &mut BTreeMap<String, f64>,
         mode: ActionMode,
     ) -> PlayerAction {
-        let Self {
-            pctx,
-            actors,
-            skill_tags,
-            ..
-        } = *self;
+        let Self { pctx, actors, .. } = *self;
         let build = pctx.build;
         let rage_left = settle_pre_hit_state(
             pctx,
@@ -85,7 +79,7 @@ impl ActionPass<'_> {
             resolved,
             actors.mods.view(TargetSel::Player, snap),
             snap,
-            skill_tags,
+            pctx.skill_tags(),
             skill_use.get("ward_cost").copied(),
             self.survival,
         );
@@ -109,7 +103,7 @@ impl ActionPass<'_> {
             DualWieldMode::Alternating
         };
         let rates = stage4_rates(
-            build,
+            pctx,
             actors,
             snap,
             &hits,

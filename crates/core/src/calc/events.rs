@@ -1,15 +1,19 @@
 //! Skill events are per-use or per-hit values, independent of sustained damage rates.
 use std::collections::BTreeMap;
 
-use super::{BuildSpec, DamageType, FlagId as F, ModKey as K, ModView, TagMask as T, put_positive};
+use super::{
+    BuildSpec, DamageType, FlagId as F, ModKey as K, ModView, PipelineCtx, TagMask as T,
+    put_positive,
+};
 use crate::{ConditionKey as C, ScenarioVar as V, resolve::has_ci};
 
 impl ModView<'_> {
-    pub(super) fn event_rewards(self, ctx: T, build: &BuildSpec, row: &mut BTreeMap<String, f64>) {
+    pub(super) fn event_rewards(self, pctx: PipelineCtx<'_>, row: &mut BTreeMap<String, f64>) {
+        let (ctx, build) = (pctx.ctx, pctx.build);
         let can_hit = build.can_hit() && !self.snap.inhibited;
         let can_damage = !build.deals_no_damage && !self.snap.inhibited;
         self.defiler_use(ctx, can_hit, row);
-        self.use_events(ctx, build, row);
+        self.use_events(pctx, row);
         self.death_events(ctx, can_damage, row);
         self.hit_events(ctx, can_hit, row);
         self.rage_events(ctx, can_hit, row);
@@ -36,7 +40,8 @@ impl ModView<'_> {
         }
     }
 
-    fn use_events(self, ctx: T, build: &BuildSpec, row: &mut BTreeMap<String, f64>) {
+    fn use_events(self, pctx: PipelineCtx<'_>, row: &mut BTreeMap<String, f64>) {
+        let (ctx, build) = (pctx.ctx, pctx.build);
         let active_types = &build.active_skill_types;
         for (flag, name) in [
             (F::CannotApplyParried, "cannot_apply_parried"),
@@ -51,7 +56,7 @@ impl ModView<'_> {
             }
         }
         if !self.snap.inhibited {
-            self.settle_on_use_resource_loss(ctx | super::skill_elem_mask(active_types), |k, v| {
+            self.settle_on_use_resource_loss(pctx.skill_tags(), |k, v| {
                 row.insert(k.into(), v);
             });
         }
