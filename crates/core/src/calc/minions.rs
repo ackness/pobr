@@ -350,33 +350,19 @@ impl super::ModView<'_> {
         } else {
             0.
         };
-        for (name, pct) in [
-            ("minion_poison_on_hit_pct", poison),
-            (
-                "minion_wither_on_hit_pct",
-                100. * self.chance_on_hit(ctx, TagMask::WITHER),
-            ),
-            (
-                "minion_maim_on_hit_pct",
-                100. * self.chance_on_hit(ctx, TagMask::MAIM),
-            ),
-            (
-                "minion_blind_on_hit_pct",
-                100. * self.chance_on_hit(ctx, TagMask::BLIND),
-            ),
-            (
-                "minion_knockback_on_hit_pct",
-                100. * self.chance_on_hit(ctx, TagMask::KNOCKBACK),
-            ),
-            (
-                "companion_onslaught_on_kill_pct",
-                self.base(ModKey::OnKillChance, ctx | TagMask::ONSLAUGHT),
-            ),
-        ] {
+        let mut chance = |name, pct: f64| {
             if pct > 0. {
                 put(name, pct.min(100.));
             }
+        };
+        chance("minion_poison_on_hit_pct", poison);
+        for &(tag, name) in crate::rules::dsl::MINION_HIT_CHANCES {
+            chance(name, 100. * self.chance_on_hit(ctx, tag));
         }
+        chance(
+            "companion_onslaught_on_kill_pct",
+            self.base(ModKey::OnKillChance, ctx | TagMask::ONSLAUGHT),
+        );
         let rage_on_hit = self.rage_on_hit(ctx);
         if rage_on_hit > 0. {
             put("minion_rage_on_hit", rage_on_hit);

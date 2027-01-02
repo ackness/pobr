@@ -1033,14 +1033,9 @@ impl ModKey {
             {
                 req & (TagMask::FREEZE | TagMask::CHILL | TagMask::POISON) != TagMask::NONE
             }
-            TargetSel::Minion if self == Self::OnHitChance => [
-                TagMask::WITHER,
-                TagMask::MAIM,
-                TagMask::BLIND,
-                TagMask::KNOCKBACK,
-            ]
-            .into_iter()
-            .any(|kind| req.matches(kind, TagMask::NONE)),
+            TargetSel::Minion if self == Self::OnHitChance => crate::rules::dsl::MINION_HIT_CHANCES
+                .iter()
+                .any(|&(kind, _)| req.matches(kind, TagMask::NONE)),
             TargetSel::Minion if self == Self::OnKillChance => {
                 req.matches(TagMask::ONSLAUGHT, TagMask::NONE)
             }
