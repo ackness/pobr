@@ -1207,109 +1207,8 @@ fn projected_grant<'a>(
     hit
 }
 
-fn grant_rpn_links(
-    set: &crate::SkillStatSetRecord,
-    sets: &[&crate::SkillStatSetRecord],
-    delivery: gems::Delivery<'_>,
-) -> Vec<bool> {
-    let n = sets.len();
-    let types = delivery.types(set);
-    let (pm, pc) = if types.is_empty() {
-        (vec![false; n], vec![false; n])
-    } else {
-        eval_actor_rpn(&types, sets, false)
-    };
-    if set.minion_skill_types.is_empty() {
-        return pm;
-    }
-    let minion_types = minion_rpn_types(&types, &set.minion_skill_types);
-    let (mm, mc) = eval_actor_rpn(&minion_types, sets, true);
-    (0..n)
-        .map(|i| (pm[i] || mm[i]) && !pc[i] && !mc[i])
-        .collect()
-}
-
 fn has_damaging_part(pack: &GamePack, set: &crate::SkillStatSetRecord) -> bool {
     gems::parts(pack, set).any(|s| !is_strictly_non_damaging_set(s))
-}
-
-fn enqueue_grants<'a>(
-    pack: &'a GamePack,
-    ids: &'a [String],
-    selected_grant: Option<&str>,
-    seen: &mut BTreeSet<&'a str>,
-    queue: &mut Vec<&'a crate::SkillStatSetRecord>,
-) {
-    for id in ids {
-        if selected_grant != Some(id.as_str())
-            && seen.insert(id.as_str())
-            && let Some(set) = pack.primary_skill_set(id).filter(|s| !s.is_support)
-        {
-            queue.push(set);
-        }
-    }
-}
-
-// Fixed-point BFS over every non-support child reachable from `buff` and claimed supports
-// (including summoned minion tags and multi-hop chains) so Pass 2 never swallows companion
-// damage stats unless that granted child is already the selected main skill.
-fn damaging_grant_links<'a>(
-    pack: &'a GamePack,
-    buff: &'a crate::SkillStatSetRecord,
-    sets: &[&'a crate::SkillStatSetRecord],
-    initial_claimed: &[bool],
-    selected_grant: Option<&str>,
-    delivery: gems::Delivery<'_>,
-) -> Vec<Vec<bool>> {
-    if sets.is_empty() {
-        return Vec::new();
-    }
-    let mut seen = BTreeSet::from([buff.effect_id.as_str()]);
-    let mut claimed = initial_claimed.to_vec();
-    let mut expanded = vec![false; sets.len()];
-    let mut queue = Vec::new();
-    enqueue_grants(
-        pack,
-        &buff.additional_granted_effects,
-        selected_grant,
-        &mut seen,
-        &mut queue,
-    );
-    let mut out = Vec::new();
-    let mut head = 0;
-    loop {
-        for (s, (is_claimed, done)) in sets.iter().zip(claimed.iter().zip(&mut expanded)) {
-            if *is_claimed && !*done {
-                *done = true;
-                enqueue_grants(
-                    pack,
-                    &s.additional_granted_effects,
-                    selected_grant,
-                    &mut seen,
-                    &mut queue,
-                );
-            }
-        }
-        let Some(&grant) = queue.get(head) else {
-            break;
-        };
-        head += 1;
-        let links = grant_rpn_links(grant, sets, delivery);
-        for (dst, &ok) in claimed.iter_mut().zip(&links) {
-            *dst |= ok;
-        }
-        enqueue_grants(
-            pack,
-            &grant.additional_granted_effects,
-            selected_grant,
-            &mut seen,
-            &mut queue,
-        );
-        if !is_strictly_non_damaging_set(grant) || has_damaging_part(pack, grant) {
-            out.push(links);
-        }
-    }
-    out
 }
 
 fn unmatched_support_reason(
@@ -2894,12 +2793,10 @@ impl<'a> ResolveCtx<'a> {
             child.map_or_default(|s| eval_actor_rpn(&delivery.types(s), &sets, false).0);
         let selected_grant = self
             .out
-            .skill_level
-            .as_ref()
-            .filter(|_| self.out.skill_parent.as_deref() == Some(bf))
-            .map(|(id, _)| id.as_str());
+            .selected_skill_id()
+            .filter(|_| self.out.skill_parent.as_deref() == Some(bf));
         let damaging_grants =
-            damaging_grant_links(pack, buff, &sets, &eligible, selected_grant, delivery);
+            gems::damaging_grant_links(pack, buff, &sets, &eligible, selected_grant, delivery);
         let buff_part_damages = has_damaging_part(pack, buff);
         let child_part_damages = child.is_some_and(|c| has_damaging_part(pack, c));
         // Reuse the unmodified slots for the cooldown preview and final binding.
@@ -2973,7 +2870,7 @@ impl<'a> ResolveCtx<'a> {
             }
             let host_ok = host.as_ref().is_some_and(|ok| ok[i]);
             let on_charged = charged_ok.get(i).copied().unwrap_or(false);
-            let child_damages = damaging_grants.iter().any(|claims| claims[i]);
+            let child_damages = damaging_grants[i];
             if delivery != gems::Delivery::default()
                 && !(eligible || child_ok || child_damages || host_ok || on_charged)
             {

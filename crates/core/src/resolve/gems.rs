@@ -1,5 +1,5 @@
 //! Gem levels and quality use the socketed gem's tags, independently of support compatibility.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::{ResolveCtx, UnsupLog, eval_actor_rpn, has_ci, minion_rpn_types};
 use crate::calc::{PKT_MINION, PKT_PLAYER};
@@ -123,106 +123,140 @@ pub(super) fn combo_part(
     b.resolved_slots += before - slots.len();
 }
 
-fn enqueue_grants<'a>(
-    pack: &'a GamePack,
-    ids: &[String],
-    visited: &mut BTreeSet<&'a str>,
-    queue: &mut Vec<&'a Skill>,
-) {
-    for gid in ids {
-        if let Some(child) = pack.primary_skill_set(gid).filter(|s| !s.is_support)
-            && visited.insert(child.effect_id.as_str())
-        {
-            queue.push(child);
-        }
-    }
+/// A socketed skill contributes its own effects. Child-only queries start
+/// after the owner has claimed its links and must never revisit it.
+enum GrantRoot<'a> {
+    Owner(&'a Skill),
+    Children {
+        owner: Option<&'a Skill>,
+        claimed: Vec<bool>,
+    },
 }
 
-fn eval_closure_queue<'a>(
-    pack: &'a GamePack,
-    supports: &[&'a Skill],
-    mut queue: Vec<&'a Skill>,
-    mut visited: BTreeSet<&'a str>,
-    mut expanded_sups: Vec<bool>,
-    delivery: Delivery<'_>,
-    mut on_eval: impl FnMut(&Skill, &[String], &[bool], &[bool], &[bool]),
-) -> (Vec<bool>, Vec<bool>) {
-    let n = supports.len();
-    let mut claimed = vec![false; n];
-    let mut raw_conflict = vec![false; n];
-    let mut head = 0;
-    while head < queue.len() {
-        let actor = queue[head];
-        head += 1;
-        enqueue_grants(
-            pack,
-            &actor.additional_granted_effects,
-            &mut visited,
-            &mut queue,
-        );
-        let types = delivery.types(actor);
-        let (pm, pc) = if types.is_empty() {
-            (vec![false; n], vec![false; n])
-        } else {
-            eval_actor_rpn(&types, supports, false)
-        };
-        let minion = (!actor.minion_skill_types.is_empty())
-            .then(|| minion_rpn_types(&types, &actor.minion_skill_types));
-        let (mm, mc) = minion.as_ref().map_or_else(
-            || (vec![false; n], vec![false; n]),
-            |types| eval_actor_rpn(types, supports, true),
-        );
-        // A conflict on either half invalidates a claim on this effect.
-        if !types.is_empty() {
-            on_eval(actor, &types, &pm, &pc, &mc);
-        }
-        if let Some(minion) = &minion {
-            on_eval(actor, minion, &mm, &mc, &pc);
-        }
-        for i in 0..n {
-            let c = pc[i] || mc[i];
-            let applied = (pm[i] || mm[i]) && !c;
-            claimed[i] |= applied;
-            raw_conflict[i] |= c;
-            if applied && !expanded_sups[i] {
-                expanded_sups[i] = true;
-                enqueue_grants(
-                    pack,
-                    &supports[i].additional_granted_effects,
-                    &mut visited,
-                    &mut queue,
-                );
-            }
-        }
-    }
-    let conflict = (0..n).map(|i| raw_conflict[i] && !claimed[i]).collect();
-    (claimed, conflict)
+/// Editors retain matching links even on conflict. Only applied links may
+/// contribute to reservation costs, damage, or subsequent grants.
+pub(crate) struct SupportClaim<'a> {
+    pub effect: &'a Skill,
+    pub types: &'a [String],
+    pub index: usize,
+    pub applied: bool,
 }
 
-/// Fixed-point support eligibility across `owner`, its native granted effects, and any
-/// non-support effects granted by newly claimed supports, invoking `on_eval` per actor.
-pub(crate) fn expand_grant_closure_with<'a>(
+fn walk_grants<'a>(
     pack: &'a GamePack,
-    owner: &'a Skill,
     supports: &[&'a Skill],
+    root: GrantRoot<'a>,
+    skip: Option<&'a str>,
     delivery: Delivery<'_>,
-    on_eval: impl FnMut(&Skill, &[String], &[bool], &[bool], &[bool]),
+    mut on_eval: impl FnMut(SupportClaim<'_>),
 ) -> (Vec<bool>, Vec<bool>) {
     let n = supports.len();
     if n == 0 {
         return (Vec::new(), Vec::new());
     }
-    let mut visited = BTreeSet::new();
-    let mut queue = Vec::new();
-    if visited.insert(owner.effect_id.as_str()) {
-        queue.push(owner);
+    let mut seen: BTreeSet<_> = skip.into_iter().collect();
+    let mut queue = VecDeque::new();
+    let (parent, mut expanded) = match root {
+        GrantRoot::Owner(owner) => {
+            if seen.insert(owner.effect_id.as_str()) {
+                queue.push_back(owner);
+            }
+            (None, vec![false; n])
+        }
+        GrantRoot::Children { owner, claimed } => {
+            if let Some(owner) = owner {
+                seen.insert(owner.effect_id.as_str());
+            }
+            (owner, claimed)
+        }
+    };
+    let mut enqueue = |source: &Skill, queue: &mut VecDeque<&'a Skill>| {
+        for id in &source.additional_granted_effects {
+            if let Some(child) = pack.primary_skill_set(id).filter(|s| !s.is_support)
+                && seen.insert(child.effect_id.as_str())
+            {
+                queue.push_back(child);
+            }
+        }
+    };
+    if let Some(parent) = parent {
+        enqueue(parent, &mut queue);
     }
-    eval_closure_queue(
+    for (&link, &active) in supports.iter().zip(&expanded) {
+        if active {
+            enqueue(link, &mut queue);
+        }
+    }
+
+    let mut claimed = vec![false; n];
+    let mut conflict = vec![false; n];
+    while let Some(actor) = queue.pop_front() {
+        enqueue(actor, &mut queue);
+        let (applied, rejected) = actor_links(actor, supports, delivery, &mut on_eval);
+        for i in 0..n {
+            claimed[i] |= applied[i];
+            conflict[i] |= rejected[i];
+            if applied[i] && !expanded[i] {
+                expanded[i] = true;
+                enqueue(supports[i], &mut queue);
+            }
+        }
+    }
+    for (conflict, &applied) in conflict.iter_mut().zip(&claimed) {
+        *conflict &= !applied;
+    }
+    (claimed, conflict)
+}
+
+pub(crate) fn actor_links(
+    actor: &Skill,
+    supports: &[&Skill],
+    delivery: Delivery<'_>,
+    mut visit: impl FnMut(SupportClaim<'_>),
+) -> (Vec<bool>, Vec<bool>) {
+    let types = delivery.types(actor);
+    let (mut matched, mut conflict) = if types.is_empty() {
+        (vec![false; supports.len()], vec![false; supports.len()])
+    } else {
+        eval_actor_rpn(&types, supports, false)
+    };
+    let minion = minion_rpn_types(&types, &actor.minion_skill_types);
+    let (mm, mc) = eval_actor_rpn(&minion, supports, true);
+    for i in 0..supports.len() {
+        let player_match = matched[i] || conflict[i];
+        let minion_match = mm[i] || mc[i];
+        // A conflict on either half invalidates a claim on this effect.
+        conflict[i] |= mc[i];
+        matched[i] = (player_match || minion_match) && !conflict[i];
+        for (candidate, types) in [
+            (player_match, types.as_ref()),
+            (minion_match, minion.as_slice()),
+        ] {
+            if candidate {
+                visit(SupportClaim {
+                    effect: actor,
+                    types,
+                    index: i,
+                    applied: matched[i],
+                });
+            }
+        }
+    }
+    (matched, conflict)
+}
+
+pub(crate) fn expand_grant_closure_with<'a>(
+    pack: &'a GamePack,
+    owner: &'a Skill,
+    supports: &[&'a Skill],
+    delivery: Delivery<'_>,
+    on_eval: impl FnMut(SupportClaim<'_>),
+) -> (Vec<bool>, Vec<bool>) {
+    walk_grants(
         pack,
         supports,
-        queue,
-        visited,
-        vec![false; n],
+        GrantRoot::Owner(owner),
+        None,
         delivery,
         on_eval,
     )
@@ -235,7 +269,7 @@ pub(crate) fn expand_grant_closure<'a>(
     supports: &[&'a Skill],
     delivery: Delivery<'_>,
 ) -> (Vec<bool>, Vec<bool>) {
-    expand_grant_closure_with(pack, owner, supports, delivery, |_, _, _, _, _| {})
+    expand_grant_closure_with(pack, owner, supports, delivery, |_| {})
 }
 
 /// Index of the owning active gem in `active_ids` for support-granted effect `grant_id`,
@@ -370,19 +404,13 @@ pub(super) fn route_grant(
         }
         pack.find_skill_level(host, 0, *level)?;
         // Exclude the selected grant itself so main-skill-only supports stay off parent buffs.
-        let mut visited = BTreeSet::from([id.as_str()]);
-        let mut queue = Vec::new();
-        if visited.insert(owner.effect_id.as_str()) {
-            queue.push(owner);
-        }
-        let (applies, _) = eval_closure_queue(
+        let (applies, _) = walk_grants(
             pack,
             links,
-            queue,
-            visited,
-            vec![false; links.len()],
+            GrantRoot::Owner(owner),
+            Some(id),
             delivery,
-            |_, _, _, _, _| {},
+            |_| {},
         );
         let i = links
             .iter()
@@ -428,7 +456,7 @@ pub(super) fn route_grant(
     // A second support-granted hit can also claim a main-hit link. Its eligibility
     // alone does not make that link a modifier of the non-hitting parent.
     if owner.additional_granted_effects.is_empty() && owner.minion_skill_types.is_empty() {
-        let direct = super::grant_rpn_links(owner, links, delivery);
+        let (direct, _) = actor_links(owner, links, delivery, |_| {});
         let (selected, conflict) = eval_actor_rpn(&b.active_skill_types, links, false);
         for (i, claim) in applies.iter_mut().enumerate() {
             if selected[i]
@@ -469,46 +497,48 @@ pub(super) fn granted_child_claims(
     (pm, pc): (&[bool], &[bool]),
     (mm, mc): (&[bool], &[bool]),
 ) -> (Vec<bool>, Vec<bool>) {
-    let n = all_sets.len();
-    if n == 0 {
+    if all_sets.is_empty() {
         return (Vec::new(), Vec::new());
     }
-    let mut visited = BTreeSet::new();
-    let mut queue = Vec::new();
-    if let Some(owner) = b
+    let owner = b
         .selected_skill_id()
         .and_then(|id| pack.primary_skill_set(id))
-        .filter(|s| !s.is_support)
-    {
-        visited.insert(owner.effect_id.as_str());
-        enqueue_grants(
-            pack,
-            &owner.additional_granted_effects,
-            &mut visited,
-            &mut queue,
-        );
-    }
-    let mut expanded = vec![false; n];
-    for (j, &sup) in all_sets.iter().enumerate() {
-        if !pc[j] && !mc[j] && (pm[j] || mm[j]) {
-            expanded[j] = true;
-            enqueue_grants(
-                pack,
-                &sup.additional_granted_effects,
-                &mut visited,
-                &mut queue,
-            );
-        }
-    }
-    eval_closure_queue(
+        .filter(|s| !s.is_support);
+    let claimed = (0..all_sets.len())
+        .map(|i| (pm[i] || mm[i]) && !pc[i] && !mc[i])
+        .collect();
+    walk_grants(
         pack,
         all_sets,
-        queue,
-        visited,
-        expanded,
+        GrantRoot::Children { owner, claimed },
+        None,
         Delivery::selected(pack, b),
-        |_, _, _, _, _| {},
+        |_| {},
     )
+}
+
+/// A selected grant already owns its damage. Only other damaging children
+/// can consume a companion damage modifier during buff projection.
+pub(super) fn damaging_grant_links(
+    pack: &GamePack,
+    buff: &Skill,
+    supports: &[&Skill],
+    eligible: &[bool],
+    selected: Option<&str>,
+    delivery: Delivery<'_>,
+) -> Vec<bool> {
+    let mut damaging = vec![false; supports.len()];
+    let root = GrantRoot::Children {
+        owner: Some(buff),
+        claimed: eligible.to_vec(),
+    };
+    walk_grants(pack, supports, root, selected, delivery, |claim| {
+        if claim.applied && !damaging[claim.index] {
+            damaging[claim.index] = !super::is_strictly_non_damaging_set(claim.effect)
+                || super::has_damaging_part(pack, claim.effect);
+        }
+    });
+    damaging
 }
 
 #[derive(Default, Clone, Copy)]
