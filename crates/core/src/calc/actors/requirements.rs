@@ -117,16 +117,6 @@ impl ActorBuildCtx<'_> {
             K::ProjectileSpeed | K::ProjectileSpeedFromCast if mode != AggMode::Inc => {
                 ctx.contains(T::PROJECTILE_SPEED)
             }
-            K::AilmentDuration if local => scope.has_weapon && !scope.is_squire_pkt,
-            K::AilmentDuration if matches!(req, T::IGNITE | T::CHILL) => {
-                // The default physical attack alone establishes no enemy ailment window.
-                !build.deals_no_damage
-                    && (build
-                        .scenario
-                        .enemy_ailment_threshold
-                        .is_some_and(|v| v > 0.)
-                        || (build.base_ignite_dps > 0. && req == T::IGNITE))
-            }
             K::ChargeRetention | K::ChargeDoubleEffect => {
                 let kinds = match key {
                     K::ChargeDoubleEffect if is_src => self.main_double_charges,
