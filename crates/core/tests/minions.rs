@@ -852,6 +852,7 @@ fn codex_minion_and_pack_validation_regressions() {
             leech_resistance: [0; 2],
         }],
         monster_varieties: vec![MonsterVarietyRecord {
+            experience_mult: None,
             id: OVERFLOW.into(),
             name: "Test".into(),
             life_mult: 100,
@@ -2738,6 +2739,7 @@ fn selected_minion_grants_use_native_damage_level_and_timing() {
             leech_resistance: [0; 2],
         }],
         monster_varieties: vec![MonsterVarietyRecord {
+            experience_mult: None,
             id: "Metadata/Monsters/Test/AttackTimings".into(),
             name: "Test".into(),
             life_mult: 100,

@@ -13,7 +13,7 @@ edition = "2024"
 rust-version = "1.100"
 
 [workspace.dependencies]
-pobr-data-model = { git = "https://github.com/ackness/pobr-data.git", rev = "02ef8a0d4169a0447dcbd1c228a59ed037fe13eb" }
+pobr-data-model = { git = "https://github.com/ackness/pobr-data.git", rev = "499973ac8a4f3be40b48f924b2389046849f8c78" }
 flate2 = "1"
 pobr-core = { path = "crates/core" }
 pobr-planner = { path = "crates/planner" }
