@@ -290,9 +290,10 @@ fn multiline_mods_use_complete_native_branches_and_keep_the_next_roll() {
         assert_eq!(last.slots[0].value, 9.);
     }
     let broken_divider = overgrown_raw.replace("\n\n", "\n--------\n");
+    let rows = read(&broken_divider);
+    assert_eq!(rows.len(), 5);
     assert!(
-        read(&broken_divider)
-            .iter()
+        rows.iter()
             .all(|r| matches!(r, LineDecode::Unmatched { .. }))
     );
 

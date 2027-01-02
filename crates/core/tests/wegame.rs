@@ -401,6 +401,7 @@ fn wegame_keeps_keyword_evidence_for_negative_resistances() {
     assert_eq!(slots[0].stat_id, "base_fire_damage_resistance_%");
     assert_eq!(slots[0].value, -10.);
     assert_eq!(imp.summary.unmatched_item_lines, 2);
+    assert_eq!(imp.build.import_unsupported.len(), 2);
     assert!(
         imp.build
             .import_unsupported
@@ -463,11 +464,14 @@ fn wegame_disambiguates_armour_by_local_rolls_and_quality() {
     let imp = import("979", &[]);
     let id = &imp.build.equipped_bases[0].1;
     assert!(id.ends_with("FourBodyStrDexInt2Verisium3"));
-    assert!(
-        imp.build
-            .packets
-            .iter()
-            .all(|p| &p.provenance.entity_id == id)
+    assert_eq!(imp.summary.decoded_item_packets, 1);
+    let [body] = imp.build.packets.as_slice() else {
+        panic!("expected the resolved armour packet");
+    };
+    assert_eq!(&body.provenance.entity_id, id);
+    assert_eq!(
+        body.slots.iter().map(|s| s.value).collect::<Vec<_>>(),
+        [150., 47., 105.]
     );
     // Discard the whole item, including a jewel that only contributes its base.
     let bad = import("900", &[serde_json::json!({"baseType":"Ruby"})]);

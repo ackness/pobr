@@ -3878,12 +3878,12 @@ Grants a Frenzy Charge on use"
         report
     };
     let r = check_freeze(&empowered);
-    assert!(
-        r.flasks
-            .iter()
-            .filter(|f| f.charm_slot.is_some())
-            .all(|f| f.uses_from_full == 0)
-    );
+    let uses: Vec<_> = r
+        .flasks
+        .iter()
+        .filter_map(|f| Some((f.charm_slot?, f.uses_from_full)))
+        .collect();
+    assert_eq!(uses, [(1, 0), (6, 0)]);
     // The unique version grants recharge chance instead of a second freeze modifier.
     for p in &mut empowered.packets {
         if let Some(c) = &mut p.provenance.charm

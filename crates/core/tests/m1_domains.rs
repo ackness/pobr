@@ -428,22 +428,18 @@ fn shared_wording_never_selects_a_stat_or_unit_by_pack_order() {
 fn planner_preserves_multiple_reservation_counts() {
     use pobr_core::{BuildDocument, export_planner_file, import_planner_file};
     let pack = common::load_pack();
+    let roundtrip = |build, meta| {
+        let out = export_planner_file(BuildDocument { build, meta }, &pack, None).unwrap();
+        let after = import_planner_file(&out.json, &pack, None).unwrap();
+        (out.json, after.imported.build)
+    };
     let source = r#"{"name":"Minions","passives":[],"skills":[{"id":"Metadata/Items/Gems/SkillGemSkeletalSniper","additional_text":"Level 20, 0% Quality"}]}"#;
     for count in [None, Some(0), Some(3), Some(u16::MAX)] {
         let mut first = import_planner_file(source, &pack, None).unwrap();
         first.meta.skill_groups[0].gems[0].count = count;
         first.imported.build.reservation_groups.as_mut().unwrap()[0].gems[0].count = count;
-        let out = export_planner_file(
-            BuildDocument {
-                build: first.imported.build,
-                meta: first.meta,
-            },
-            &pack,
-            None,
-        )
-        .unwrap();
-        let after = import_planner_file(&out.json, &pack, None).unwrap();
-        let gem = &after.imported.build.reservation_groups.unwrap()[0].gems[0];
+        let (_, after) = roundtrip(first.imported.build, first.meta);
+        let gem = &after.reservation_groups.unwrap()[0].gems[0];
         assert_eq!((gem.level, gem.count), (20, count));
     }
     let monster = "Metadata/Monsters/PlagueBringer/PlagueBringer";
@@ -454,17 +450,8 @@ fn planner_preserves_multiple_reservation_counts() {
             &format!("0% Quality, Count 2, Monster {monster}"),
         );
     let first = import_planner_file(&bound, &pack, None).unwrap();
-    let out = export_planner_file(
-        BuildDocument {
-            build: first.imported.build,
-            meta: first.meta,
-        },
-        &pack,
-        None,
-    )
-    .unwrap();
-    let after = import_planner_file(&out.json, &pack, None).unwrap();
-    let gem = &after.imported.build.reservation_groups.unwrap()[0].gems[0];
+    let (_, after) = roundtrip(first.imported.build, first.meta);
+    let gem = &after.reservation_groups.unwrap()[0].gems[0];
     assert_eq!(
         (gem.count, gem.skill_minion.as_deref()),
         (Some(2), Some(monster))
@@ -476,18 +463,9 @@ fn planner_preserves_multiple_reservation_counts() {
     gem.count = Some(3);
     gem.level = 20;
     first.meta.skill_groups.clear();
-    let out = export_planner_file(
-        BuildDocument {
-            build: first.imported.build,
-            meta: first.meta,
-        },
-        &pack,
-        None,
-    )
-    .unwrap();
-    assert!(out.json.contains("Keep this note"));
-    let after = import_planner_file(&out.json, &pack, None).unwrap();
-    let session = pobr_core::Session::open_with_pack(after.imported.build, pack).unwrap();
+    let (json, after) = roundtrip(first.imported.build, first.meta);
+    assert!(json.contains("Keep this note"));
+    let session = pobr_core::Session::open_with_pack(after, pack).unwrap();
     let budget = session
         .eval(&[pobr_core::MetricId::Spirit])
         .spirit_budget

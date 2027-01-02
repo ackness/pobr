@@ -16054,16 +16054,7 @@ fn wave3_crit_ignore_res_blackfire_duration_min_use_time_flameblast_and_ember_fu
         "pvp_skill_dot_attack_time_override_ms",
         100.,
     );
-    let r_excl = pack_eval(excl_b, &[MainHandAvgHit]);
-    assert!(r_excl.coverage_gate.unsupported.is_empty());
-    assert_eq!(r_excl.coverage_gate.excluded.len(), 2);
-    assert!(
-        r_excl
-            .coverage_gate
-            .excluded
-            .iter()
-            .all(|e| e.reason == "complex_mechanic")
-    );
+    common::assert_only_reason(&pack_eval(excl_b, &[MainHandAvgHit]), "complex_mechanic", 2);
 }
 
 #[test]
