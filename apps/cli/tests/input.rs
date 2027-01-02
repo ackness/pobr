@@ -268,6 +268,19 @@ fn source_projections_and_stdio_trace_only_the_requested_hits() {
         )
         .into()
     });
+    let monster = "Metadata/Monsters/PlagueBringer/PlagueBringer";
+    let search = |q: &str| {
+        parse(stdout(&[
+            "catalog", "monsters", "--pack", &pack, "--q", q, "--top", "1", "--json",
+        ]))
+    };
+    let found = search(monster);
+    assert_eq!(found["items"][0]["id"], monster);
+    assert_eq!(found["items"][0]["detail"]["kind"], "monster");
+    assert_eq!(
+        search("plague harvester")["items"][0]["name"],
+        "Plague Harvester"
+    );
     let damage = "barrage_comparison.with_barrage.damage_per_use";
     let comparison = parse(stdout(&[
         "calc",
@@ -554,6 +567,7 @@ fn inspect_diagnose_diff_apply_and_document_flag_work_offline() {
             tags: vec!["Spell".into()],
             detail: pobr_planner::CatalogItemDetail::Skill {
                 base_id: None,
+                base_skill_effect: None,
                 colour: 0,
                 allowed: vec![],
                 gem_families: vec![],

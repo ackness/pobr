@@ -1359,6 +1359,23 @@ mod tree {
         assert!(det.is_lineage);
         assert!(det.uncraftable_gem);
 
+        // The socket editor also needs capture provenance on inactive and zero-count groups.
+        let captured = search_catalog(
+            &pack,
+            None,
+            CatalogKind::Skills,
+            &CatalogQuery {
+                query: "SummonSpectrePlayer".into(),
+                limit: Some(1),
+                ..Default::default()
+            },
+        );
+        assert!(matches!(
+            &captured.items[0].detail,
+            CatalogItemDetail::Skill { base_skill_effect: Some(parent), .. }
+                if parent == "BindSpectrePlayer"
+        ));
+
         // Passives catalog exposes anoint_only / free tags, unlock_constraint, and point grants.
         let anoint_page = search_catalog(
             &pack,

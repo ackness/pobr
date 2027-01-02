@@ -90,6 +90,9 @@ export class HttpEngineAdapter implements EngineAdapter {
     return info;
   }
 
+  searchCatalog: NonNullable<EngineAdapter["searchCatalog"]> = (kind, query, locale, signal) =>
+    this.post("/api/catalog", { kind, query, locale }, signal);
+
   eval: EngineAdapter["eval"] = (build, metrics, signal) =>
     this.post("/api/eval", { build, metrics }, signal);
 

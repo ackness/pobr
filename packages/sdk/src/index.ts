@@ -502,7 +502,8 @@ export interface WhatIfReport {
   coverage_gate: CoverageGate;
 }
 
-export type CatalogKind = "skills" | "supports" | "passives" | "bases";
+export const CATALOG_KINDS = ["skills", "supports", "passives", "bases", "monsters"] as const;
+export type CatalogKind = typeof CATALOG_KINDS[number];
 
 export interface CatalogQuery {
   kind?: CatalogKind;
@@ -523,9 +524,11 @@ export interface CatalogItem {
   kind: CatalogKind;
   tags?: string[];
   detail:
+    | { kind: "monster" }
     | {
         kind: "skill";
         base_id?: string;
+        base_skill_effect?: string;
         colour?: number;
         allowed?: string[];
         gem_families?: string[];

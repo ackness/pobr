@@ -74,6 +74,14 @@ describe("HttpEngineAdapter", () => {
     }
   });
 
+  test("searches native identities without sending build data", async () => {
+    const page = { kind: "monsters", total: 0, items: [] };
+    const { adapter, payload } = reportEndpoint("/api/catalog", page);
+    const query = { query: "Harvester", limit: 3 };
+    expect(await adapter.searchCatalog("monsters", query, "en")).toEqual(page);
+    expect(payload()).toEqual({ kind: "monsters", query, locale: "en" });
+  });
+
   test("serializes POST /api/eval payload and parses EvalReport", async () => {
     const mockReport: EvalReport = {
       complete: true,

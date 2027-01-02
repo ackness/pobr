@@ -226,9 +226,10 @@ pub(super) fn cmd_catalog(g: &Options) -> Result<(), CliErr> {
         "supports" => CatalogKind::Supports,
         "passives" => CatalogKind::Passives,
         "bases" => CatalogKind::Bases,
+        "monsters" => CatalogKind::Monsters,
         _ => {
             return Err(bad_request(
-                "usage: pobr catalog <skills|supports|passives|bases|skill> [--q <text>] [--tags a,b] [--top N]",
+                "usage: pobr catalog <skills|supports|passives|bases|monsters|skill> [--q <text>] [--tags a,b] [--top N]",
             ));
         }
     };

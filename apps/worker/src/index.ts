@@ -5,6 +5,7 @@
  */
 
 import {
+  CATALOG_KINDS,
   createWasmClient,
   type MetricId,
   type PobrWasmBindings,
@@ -19,6 +20,7 @@ const MAX_TOP_K = 0xffff_ffff;
 const POST_ROUTES = new Set([
   "/api/import-code",
   "/api/decode-item",
+  "/api/catalog",
   "/api/eval",
   "/api/eval-batch",
   "/api/what-if",
@@ -132,6 +134,16 @@ export function createWorkerHandler(
         }
         operation = "importBuildCode";
         return jsonResponse(client.importBuildCode(body.code));
+      }
+      if (pathname === "/api/catalog") {
+        const kind = CATALOG_KINDS.find((k) => k === body.kind);
+        const locale = LOCALE_CODES.find((code) => code === (body.locale ?? "en"));
+        const query = body.query === undefined ? {} : body.query;
+        if (!kind || !locale || !query || typeof query !== "object" || Array.isArray(query)) {
+          return errorResponse(400, "bad_request", "expected catalog kind, locale and query object");
+        }
+        operation = "searchCatalog";
+        return jsonResponse(client.searchCatalog(kind, query, locale));
       }
       if (pathname === "/api/decode-item") {
         const locale = LOCALE_CODES.find((code) => code === body.locale);

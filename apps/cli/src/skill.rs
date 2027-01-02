@@ -42,7 +42,7 @@ Try pobr --skill session | pobr serve --stdio for an offline example.
   verify          Test a change with --expect up|down|same
   ablate          Measure the effect of removing each source
   plan            Rank supports, passives, bases or tree (paths|power|refund|route)
-  catalog         Offline search for skills, supports, passives, bases or skill levels
+  catalog         Offline search for skills, supports, passives, bases, monsters or skill levels
   decode-item     Read clipboard text with a game pack
   decode-code     Inspect a PoB build code
   import-code     Convert a PoB build code to BuildSpec (--document for full BuildDocument)
@@ -106,7 +106,9 @@ Inspect base_complete and target_complete before interpreting deltas.
     ("apply", "pobr apply -b @build.json --patch @changes.json --json [--metrics combined_dps,max_life]
 Statelessly applies BuildPatch[] on a CoW clone and emits both what_if deltas and the updated BuildSpec.
 "),
-    ("catalog", r#"pobr catalog <skills|supports|passives|bases> --pack game-pack.json [--q text] [--tags a,b] [--slot weapon_main] [--top 20]
+    ("catalog", r#"pobr catalog <skills|supports|passives|bases|monsters> --pack game-pack.json [--q text] [--tags a,b] [--slot weapon_main] [--top 20]
+pobr catalog monsters --q <name-or-native-id> --pack game-pack.json --json
+Monster search covers native identities. It cannot establish capture eligibility.
 pobr catalog skill <effect_id> --pack game-pack.json [--set-index 0] [--levels 1,10,20,21] [--json|--csv]
 Offline read-only lookup over GamePack (+ optional --locale-pack and --lang).
 "#),
@@ -117,7 +119,7 @@ Use --document on import-code / import-planner to preserve BuildMeta for export 
 "),
     ("schema", r#"Core machine ops (identical across CLI, `serve --stdio`, and `pobr-wasm`):
 - inspect / diagnose / diff / apply_patches: accept BuildSpec (+ optional BuildMeta), emit domain TargetRef.
-- catalog: kind in [skills, supports, passives, bases], tags are AND-matched, limit capped at 100.
+- catalog: kind in [skills, supports, passives, bases, monsters], tags are AND-matched, limit capped at 100.
 - skill_detail: returns gem_tags, skill_types, constant_stats, quality_stats, and 1..40 level progression.
 - plan_tree: modes [paths, power, refund, route]; empty scope infers starts from GamePack.
 Always verify `complete` and `coverage_gate` before recommending changes.

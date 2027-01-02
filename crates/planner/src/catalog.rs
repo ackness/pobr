@@ -17,6 +17,7 @@ pub enum CatalogKind {
     Supports,
     Passives,
     Bases,
+    Monsters,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,9 +33,13 @@ pub struct CatalogQuery {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CatalogItemDetail {
+    Monster,
     Skill {
         #[serde(skip_serializing_if = "Option::is_none")]
         base_id: Option<String>,
+        /// Native capture skill for a transformed gem, even when it has no active cost.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        base_skill_effect: Option<String>,
         #[serde(default, skip_serializing_if = "is_zero")]
         colour: u8,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -295,6 +300,7 @@ fn search_skills(
             tags,
             detail: CatalogItemDetail::Skill {
                 base_id: names.base_id(&set.effect_id).map(str::to_owned),
+                base_skill_effect: pack.base_skill_effects.get(&set.effect_id).cloned(),
                 colour: set.support_colour,
                 allowed: set.allowed_skill_types.clone(),
                 gem_families: set.gem_families.clone(),
@@ -302,6 +308,11 @@ fn search_skills(
                 uncraftable_gem: set.uncraftable_gem,
             },
         });
+    }
+    if let [key] = tokens
+        && let Some(index) = matched.iter().position(|m| m.id.eq_ignore_ascii_case(key))
+    {
+        matched[..=index].rotate_right(1);
     }
     matched
 }
@@ -446,6 +457,35 @@ fn search_bases(
     matched
 }
 
+// Native identities include many monsters without a modeled combat action.
+// A matching identity alone says nothing about whether it can be captured.
+fn search_monsters(pack: &GamePack, tokens: &[String], tags: &[String]) -> Vec<CatalogItem> {
+    if !tags.is_empty() {
+        return Vec::new();
+    }
+    let mut matched: Vec<_> = pack
+        .monster_varieties
+        .iter()
+        .filter(|m| matches_tokens(&format!("{} {}", m.id, m.name), tokens))
+        .map(|m| CatalogItem {
+            id: m.id.clone(),
+            name: m.name.clone(),
+            kind: CatalogKind::Monsters,
+            tags: vec![],
+            detail: CatalogItemDetail::Monster,
+        })
+        .collect();
+    // Prefer exact names and pasted IDs over incidental matches in a path.
+    let key = tokens.join(" ");
+    matched.sort_by_key(|m| {
+        (
+            !m.id.eq_ignore_ascii_case(&key),
+            !m.name.eq_ignore_ascii_case(&key),
+        )
+    });
+    matched
+}
+
 pub fn search_catalog(
     pack: &GamePack,
     locale: Option<&LocalePack>,
@@ -460,6 +500,7 @@ pub fn search_catalog(
         CatalogKind::Skills | CatalogKind::Supports => {
             search_skills(pack, locale, kind, &tokens, &required_tags)
         }
+        CatalogKind::Monsters => search_monsters(pack, &tokens, &required_tags),
         CatalogKind::Passives => search_passives(pack, locale, &tokens, &required_tags),
         CatalogKind::Bases => search_bases(pack, locale, req.slot, &tokens, &required_tags),
     };

@@ -147,7 +147,8 @@ async function dispatch(msg: WorkerCall, engine: Awaited<ReturnType<typeof loadE
       if (msg.locale !== "en") await loadLocale(msg.locale);
       return client.decodeItemText(msg.text, msg.locale, msg.slot);
     case "searchCatalog":
-      await loadLocale(msg.locale);
+      // Monster identity and canonical name live in GamePack.
+      if (msg.kind !== "monsters") await loadLocale(msg.locale);
       return client.searchCatalog(msg.kind, msg.query, msg.locale);
     case "skillDetail": {
       // skill_detail reads numeric/stat data directly from GamePack without blocking on 5.6 MB locale JSON.

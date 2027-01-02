@@ -46,7 +46,9 @@ The optional `rune_slots` array stores PoB2 `[slotName, runeName]` pairs from th
 
 Cadigan's Forge applies Ward cost efficiency only to the chosen skill. For a persistent choice, `buff_stats` reports the waived `base_spirit_reservation` and the flat `support_spirit_reservation` separately. Linked supports still contribute to reservation when Atziri's Communion converts it to life.
 
-The [HTTP Worker](../apps/worker/src/index.ts) accepts `/api/decode-item` with `text`, `locale` and `slot`, and `/api/eval-batch` with `build`, a list of patch lists in `patches`, and `metrics`. Read the flat `values` array in row order using `metric_ids`. Each row has its own `complete`, `unsupported_counts`, `excluded_counts`, `inactive_counts` and `added_unsupported_counts` entry. Added counts compare occurrences by source, stat, reason and value across unsupported, excluded and ambiguous entries. Tree rows use the same comparison against the original build.
+The [HTTP Worker](../apps/worker/src/index.ts) supports session-free catalog searches at `POST /api/catalog` with `kind`, an optional `query` object and `locale`. For example, `{"kind":"monsters","query":{"query":"Plague Harvester","limit":5}}` searches names and native identifiers. Native identities can include monsters without a modeled action or confirmed capture eligibility.
+
+The Worker also accepts `/api/decode-item` with `text`, `locale` and `slot`, and `/api/eval-batch` with `build`, a list of patch lists in `patches`, and `metrics`. Read the flat `values` array in row order using `metric_ids`. Each row has its own `complete`, `unsupported_counts`, `excluded_counts`, `inactive_counts` and `added_unsupported_counts` entry. Added counts compare occurrences by source, stat, reason and value across unsupported, excluded and ambiguous entries. Tree rows use the same comparison against the original build.
 
 ### Plan passive paths and refunds
 

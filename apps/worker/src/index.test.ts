@@ -146,6 +146,22 @@ describe("@pobr/worker", () => {
     expect(closedSessions).toEqual([1, 2, 3]);
   });
 
+  test("catalog requests stay outside build sessions and retain native monster IDs", async () => {
+    const { bindings, closedSessions } = makeFakeWasm();
+    const calls: string[][] = [];
+    const result = { kind: "monsters", total: 1, items: [{ id: "monster", name: "Test" }] };
+    bindings.searchCatalog = (...args) => { calls.push(args); return JSON.stringify(result); };
+    const handle = createWorkerHandler(bindings);
+    const query = { query: "Test", limit: 3 };
+    const response = await handle(post("catalog", { kind: "monsters", query, locale: "zh-CN" }));
+    expect(await response.json()).toEqual(result);
+    for (const body of [{ kind: "foo" }, { kind: "skills", query: [] }, { kind: "monsters", locale: "foo" }]) {
+      expect((await handle(post("catalog", body))).status).toBe(400);
+    }
+    expect(calls).toEqual([[JSON.stringify("monsters"), JSON.stringify(query), "zh-CN"]]);
+    expect(closedSessions).toEqual([]);
+  });
+
   test("decodes item text without a session and validates input before calling WASM", async () => {
     const { bindings, closedSessions } = makeFakeWasm();
     const calls: string[][] = [];
