@@ -465,12 +465,24 @@ export function clearPaperSlotBase(
   return setPaperSlotBase(build, slot, undefined, bases, previousId, hints);
 }
 
+const JEWEL_PAIRS = new Set(["has_ruby_emerald", "has_ruby_sapphire", "has_emerald_sapphire"]);
+
+// Core derives these from eligible jewels, but treats them as explicit inputs on a build
+// without jewels. Invalidate the imported values before the last socket can disappear.
+export function clearJewelPairs(next: BuildSpec) {
+  const conditions = next.scenario?.conditions;
+  if (!conditions?.some((key) => JEWEL_PAIRS.has(key))) return;
+  next.scenario = { ...next.scenario, conditions: conditions.filter((key) => !JEWEL_PAIRS.has(key)) };
+}
+
 function clearSlotSources(next: BuildSpec, slot: PaperSlotId, previousId?: string) {
   const keep = (entry: { instance_id: string }) =>
     !matchesSlotPacket(entry.instance_id, slot, previousId);
-  if (next.packets) next.packets = next.packets.filter(
-    (p) => keep(p) && !p.provenance?.reflection?.some((id) => matchesSlotPacket(id, slot, previousId)),
-  );
+  if (next.packets) next.packets = next.packets.filter((p) => {
+    if (keep(p) && !p.provenance?.reflection?.some((id) => matchesSlotPacket(id, slot, previousId))) return true;
+    if (p.domain.slot === "jewel" && !isSquireSlot(slot)) clearJewelPairs(next);
+    return false;
+  });
   if (next.import_unsupported) next.import_unsupported = next.import_unsupported.filter(keep);
 }
 

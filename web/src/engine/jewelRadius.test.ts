@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { buildCatalogIndex } from "./catalog";
+import { parseBuildFile } from "./buildExchange";
 import { replaceJewel, swapJewels } from "./jewels";
-import { createBlankBuild } from "./presets";
+import { createBlankBuild, setPaperSlotPacket } from "./presets";
 import { createBlankStage } from "./workspaceStore";
 import { buildCandidateSpec, decodeRadiusJewelPaste, toEquippableJewel } from "../features/tree/jewelEval";
 import {
@@ -442,6 +443,31 @@ test("decodeRadiusJewelPaste does not count resolved radius grants as omitted an
   };
   const moved = swapJewels(rawStage, 10, 20);
   expect(moved.build.radius_jewel_grants).toEqual([[20, 840, true, "base_strength", 10]]);
+});
+
+test("tree and gear edits discard imported pair conditions without mutating the saved build", () => {
+  const marker = (id: string, base: string) => ({
+    instance_id: id, domain: { kind: "item", slot: "jewel" }, slots: [],
+    provenance: { entity_id: `Metadata/Items/Jewels/${base}`, origin: "imported" },
+  });
+  const conditions = ["weapon_set_one", "has_ruby_emerald", "has_ruby_sapphire", "has_emerald_sapphire"];
+  const imported = parseBuildFile(JSON.stringify({
+    ...createBlankBuild(), scenario: { conditions },
+    socketed_jewels: [[1, [marker("red", "JewelStr")]], [2, [marker("blue", "JewelInt")]]],
+    packets: [marker("wg_gear_jewel:1:0:meta", "JewelDex")],
+  }), "jewels.json")!;
+  const stage = createBlankStage(imported);
+  const one = replaceJewel(stage, 1);
+  const noTree = replaceJewel(one, 2);
+  const none = setPaperSlotPacket(noTree.build, "bodyarmour", null, "wg_eq_2");
+  expect(one.build.scenario?.conditions).toEqual(["weapon_set_one"]);
+  expect(none.scenario?.conditions).toEqual(["weapon_set_one"]);
+  expect(none.packets).toEqual([]);
+  expect(none.socketed_jewels).toEqual([]);
+  expect(setPaperSlotPacket(imported, "bodyarmour", null, "wg_eq_2").scenario?.conditions).toEqual(["weapon_set_one"]);
+  expect(setPaperSlotPacket(imported, "helmet", null, "wg_eq_3").scenario?.conditions).toEqual(conditions);
+  expect(stage.build.scenario?.conditions).toEqual(conditions);
+  expect(imported.scenario?.conditions).toEqual(conditions);
 });
 
 test("Socket -> Jewels candidate filtering handles family, radius/ring, mod+roll, price, Baryanic Leylines and From Nothing", () => {

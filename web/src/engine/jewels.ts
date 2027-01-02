@@ -1,6 +1,6 @@
 import { parseJewelText } from "./equipment";
 import type { ParsedItemMeta } from "./pobXmlMeta";
-import { cloneBuildSpec } from "./presets";
+import { clearJewelPairs, cloneBuildSpec } from "./presets";
 import type { BuildSpec, EvalReport, SourcePacket, UnsupportedEntry } from "./types";
 import { createEntryId, type BuildStageEntry } from "./workspaceStore";
 
@@ -104,7 +104,9 @@ export function replaceJewel(
   const previous = ids[node];
   if (item && (Object.values(ids).includes(item.id) || (!packet && !item.storedJewel))) return stage;
   const build = cloneBuildSpec(stage.build);
-  const packets = build.socketed_jewels?.find(([id]) => id === node)?.[1] ?? [];
+  const socket = build.socketed_jewels?.find(([id]) => id === node);
+  if (socket || item) clearJewelPairs(build);
+  const packets = socket?.[1] ?? [];
   const anoints = build.socketed_jewel_anoints?.find(([id]) => id === node)?.[1] ?? [];
   const grants = (build.radius_jewel_grants ?? []).filter(([id]) => id === node).map(([, ...grant]) => grant);
   const uniqueRadius = build.unique_radius_jewel_sockets?.includes(node) ?? false;
