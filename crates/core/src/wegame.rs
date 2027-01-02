@@ -4,7 +4,9 @@
 //! `zh-CN` item/jewel lines directly through [`ClipboardDecoder`] + [`LocalePack`]
 //! and resolves bases, gems, passives, and `PassiveJewel_<n>` sockets from [`GamePack`].
 
-use std::collections::{BTreeMap, HashMap, btree_map::Entry};
+mod jewels;
+
+use std::collections::{BTreeMap, HashMap};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -21,7 +23,6 @@ use crate::clipboard::{
 };
 use crate::locale::LocalePack;
 use crate::pack::{BaseItemRecord, GamePack};
-use crate::resolve::jewels::Colour;
 use crate::resolve::{PktLog, UnsupLog, equipment, has_ci};
 use crate::rules::{ConditionKey, UnsupportedEntry};
 use crate::types::{SlotKind, SourceDomain, SourcePacket};
@@ -253,6 +254,7 @@ enum ModContext<'a> {
 struct WeGameImport<'a> {
     pack: &'a GamePack,
     decoder: &'a ClipboardDecoder,
+    zh_cn: Option<&'a LocalePack>,
     localized_ids: BTreeMap<&'a str, Vec<&'a str>>,
     passive_by_name: BTreeMap<&'a str, u32>,
     passive_by_id: BTreeMap<&'a str, u32>,
@@ -271,6 +273,7 @@ impl<'a> WeGameImport<'a> {
         let mut import = Self {
             pack,
             decoder,
+            zh_cn,
             localized_ids: BTreeMap::new(),
             passive_by_name: BTreeMap::new(),
             passive_by_id: pack
@@ -424,13 +427,11 @@ impl<'a> WeGameImport<'a> {
         self.pack.passive(gid)?.is_keystone.then_some(gid)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn decode_mod_lines<'s>(
         &mut self,
         lines: impl IntoIterator<Item = &'s str>,
-        slot: SlotKind,
-        prefix: &str,
-        mut context: ModContext<'_>,
+        (slot, prefix): (SlotKind, &str),
+        context: &mut ModContext<'_>,
         historic_overrides: &mut u8,
         packets: &mut Vec<SourcePacket>,
         anoints: &mut Vec<u32>,
@@ -449,7 +450,6 @@ impl<'a> WeGameImport<'a> {
         }
         let decode = |text: &str| self.decoder.decode_block(text, None, slot);
         let mut to_decode = Vec::new();
-        let mut local = Vec::new();
         for raw in raw_entries {
             // Named sockets supply Bonded stats at evaluation time; skip whole multi-line entries.
             if has_augments
@@ -493,7 +493,7 @@ impl<'a> WeGameImport<'a> {
                 {
                     continue;
                 }
-                if let ModContext::Tree(Some(grants)) = &mut context
+                if let ModContext::Tree(Some(grants)) = context
                     && grants.decode(self.decoder, &line)
                 {
                     continue;
@@ -520,17 +520,12 @@ impl<'a> WeGameImport<'a> {
                 to_decode.push(clean_wegame_style_keep_links(sub));
             }
         }
-        if to_decode.is_empty() && local.is_empty() {
+        if to_decode.is_empty() {
             return Ok(());
         }
-        let results = if to_decode.is_empty() {
-            Vec::new()
-        } else {
-            let block = to_decode.join("\n");
-            decode(&block)?
-        };
+        let mut local = Vec::new();
         let mut global = Vec::new();
-        for result in results {
+        for result in decode(&to_decode.join("\n"))? {
             let (line, code, reason) = match result {
                 LineDecode::Resolved(mut c) => {
                     if let [s] = c.slots.as_mut_slice()
@@ -743,43 +738,6 @@ fn item_name(item: &Value) -> String {
     }
 }
 
-fn jewel_base_name(jewel: &Value) -> String {
-    let base = item_name(jewel);
-    if base.is_empty() {
-        clean_wegame_text(str_field(jewel, "name"))
-    } else {
-        base
-    }
-}
-
-fn resolve_unique_jewel_name(
-    pack: &GamePack,
-    zh_cn: Option<&LocalePack>,
-    decoder: &ClipboardDecoder,
-    item: &Value,
-) -> Option<String> {
-    let display = clean_wegame_text(str_field(item, "display_name"));
-    let name = clean_wegame_text(str_field(item, "name"));
-    [display, name].into_iter().find_map(|cand| {
-        let cand = cand.trim();
-        if cand.is_empty() {
-            return None;
-        }
-        if let Some(key) = decoder.canonical_unique_jewel_name(pack, cand) {
-            return Some(key.to_owned());
-        }
-        zh_cn.and_then(|lp| {
-            let mut matches = lp
-                .unique_jewel_names
-                .iter()
-                .filter(|(k, v)| v.as_str() == cand && pack.jewel_limits.contains_key(k.as_str()))
-                .map(|(k, _)| k.as_str());
-            let first = matches.next()?;
-            matches.next().is_none().then(|| first.to_owned())
-        })
-    })
-}
-
 /// Imports a WeGame share JSON bundle (`{ "format": "wegame", "version": 1, ... }`)
 /// directly into a live [`ImportedBuild`] (`BuildSpec` + `ImportSummary`).
 pub fn import_wegame_json(
@@ -866,13 +824,11 @@ pub fn import_wegame_json(
             build.passive_variant_overrides.push((gid, target));
             continue;
         }
-        let mut override_historic = 0u8;
         import.decode_mod_lines(
             array_field(ov, "stats").iter().filter_map(Value::as_str),
-            SlotKind::Jewellery,
-            &format!("wg_override:{gid}"),
-            ModContext::Plain,
-            &mut override_historic,
+            (SlotKind::Jewellery, &format!("wg_override:{gid}")),
+            &mut ModContext::Plain,
+            &mut 0,
             &mut build.packets,
             &mut Vec::new(),
         )?;
@@ -964,65 +920,7 @@ pub fn import_wegame_json(
             let name = item_name(sub);
             let socket = import.base_candidates(&name, "/Jewels/").first().copied();
             if socket.is_some_and(|b| b.id.contains("/Jewels/")) {
-                let sub_start = build.packets.len();
-                let mut jewel_historic = 0u8;
-                for (suffix, mods) in ["", ":enchant", ":rune"].into_iter().zip(item_mods(sub)) {
-                    let from = build.packets.len();
-                    import.decode_mod_lines(
-                        mods,
-                        SlotKind::Jewel,
-                        &format!("wg_gear_jewel:{i}:{si}{suffix}"),
-                        ModContext::Plain,
-                        &mut jewel_historic,
-                        &mut build.packets,
-                        &mut build.allocated_passives,
-                    )?;
-                    if suffix == ":rune" {
-                        for packet in &mut build.packets[from..] {
-                            packet.provenance.mod_tags = Some("".into());
-                        }
-                    }
-                }
-                let sub_unique = item_unique(sub);
-                let sub_unique_name = (sub_unique == Some(true))
-                    .then(|| resolve_unique_jewel_name(pack, zh_cn, decoder, sub))
-                    .flatten();
-                for packet in &mut build.packets[sub_start..] {
-                    packet.provenance.unique = sub_unique;
-                    if packet.provenance.entity_id.is_empty()
-                        && let Some(b) = socket
-                    {
-                        packet.provenance.entity_id = b.id.clone();
-                    }
-                    if packet.provenance.unique_name.is_none()
-                        && let Some(name) = &sub_unique_name
-                    {
-                        packet.provenance.unique_name = Some(name.clone().into_boxed_str());
-                    }
-                }
-                let sub_base_limited = socket.is_some_and(|b| {
-                    pack.jewel_limits.contains_key(&b.id) || Colour::from_base(&b.id).is_some()
-                });
-                if build.packets[sub_start..].is_empty()
-                    && (sub_unique_name.is_some() || sub_base_limited)
-                {
-                    build.packets.push(SourcePacket {
-                        instance_id: crate::types::SourceInstanceId(format!(
-                            "wg_gear_jewel:{i}:{si}:meta"
-                        )),
-                        domain: SourceDomain::Item {
-                            slot: SlotKind::Jewel,
-                            is_local_section: false,
-                        },
-                        slots: Vec::new(),
-                        provenance: crate::types::Provenance {
-                            entity_id: socket.map(|b| b.id.clone()).unwrap_or_default(),
-                            unique: sub_unique,
-                            unique_name: sub_unique_name.map(String::into_boxed_str),
-                            ..Default::default()
-                        },
-                    });
-                }
+                import.gear_jewel(sub, socket, &format!("wg_gear_jewel:{i}:{si}"), &mut build)?;
             } else if !utility {
                 runes.push(socket.map_or(name, |b| b.name.clone()));
             }
@@ -1037,34 +935,30 @@ pub fn import_wegame_json(
         let header_spirit = if emit_spirit { spirit.as_slice() } else { &[] };
         let mut rune_start = start;
         let mut legacies = Vec::new();
-        let mut item_historic = 0u8;
+        let mut item_historic = 0;
+        let mut context = if runes.is_empty() {
+            ModContext::Plain
+        } else {
+            ModContext::Socketed
+        };
         for (suffix, mods) in ["", ":enchant", ":rune"].into_iter().zip(item_mods(item)) {
             let from = build.packets.len();
             if suffix == ":rune" {
                 rune_start = from;
             }
-            let filtered: Vec<&str> = if suffix != ":rune" {
-                let mut kept = Vec::new();
-                for raw in mods {
-                    if let Some(key) = match_legacy(raw, pack) {
-                        legacies.push(key);
-                    } else {
-                        kept.push(raw);
-                    }
+            let filtered = mods.filter(|raw| {
+                if suffix != ":rune"
+                    && let Some(key) = match_legacy(raw, pack)
+                {
+                    legacies.push(key);
+                    return false;
                 }
-                kept
-            } else {
-                mods.collect()
-            };
+                true
+            });
             import.decode_mod_lines(
                 filtered,
-                mod_slot,
-                &format!("wg_item:{i}:{inv}{suffix}"),
-                if runes.is_empty() {
-                    ModContext::Plain
-                } else {
-                    ModContext::Socketed
-                },
+                (mod_slot, &format!("wg_item:{i}:{inv}{suffix}")),
+                &mut context,
                 &mut item_historic,
                 &mut build.packets,
                 &mut build.allocated_passives,
@@ -1203,206 +1097,7 @@ pub fn import_wegame_json(
         );
     }
 
-    // GetJewels encodes the array either directly or as a JSON string.
-    let jewel_arr: Vec<Value> = match share.jewel_data {
-        Value::String(s) if !s.trim().is_empty() => {
-            serde_json::from_str(&s).map_err(|e| format!("invalid wegame jewel_data: {e}"))?
-        }
-        Value::Array(a) => a,
-        _ => Vec::new(),
-    };
-    let mut jewels = BTreeMap::new();
-    for (ji, entry) in jewel_arr.iter().enumerate() {
-        let sock_id = str_field(entry, "socket_id");
-        let slot_idx = sock_id
-            .strip_prefix("PassiveJewel_")
-            .and_then(|n| n.parse::<u32>().ok());
-        let Some((idx, &gid)) =
-            slot_idx.and_then(|n| import.jewel_slot_gid.get(&n).map(|gid| (n, gid)))
-        else {
-            import.unsupported.log0(
-                format!("wg_jewel_slot:{ji}"),
-                sock_id,
-                "unknown_jewel_socket",
-            );
-            continue;
-        };
-        let Some(jewel) = entry.get("jewel").filter(|j| j.is_object()) else {
-            continue;
-        };
-        let Entry::Vacant(socket) = jewels.entry(gid) else {
-            import.unsupported.log0(
-                format!("wg_jewel_slot:{ji}"),
-                sock_id,
-                "duplicate_jewel_socket",
-            );
-            continue;
-        };
-        let tt_entry = share
-            .talent_tree
-            .jewel_data
-            .as_object()
-            .and_then(|m| m.get(&idx.to_string()));
-        let base_name = jewel_base_name(jewel);
-        let named_base = (!base_name.is_empty())
-            .then(|| {
-                import
-                    .base_candidates(&base_name, "/Jewels/")
-                    .first()
-                    .copied()
-            })
-            .flatten();
-        let is_ring = tt_entry.is_some_and(|e| e.get("radiusMin").is_some());
-        let jewel_unique = item_unique(jewel);
-        // An explicit radius wins. Only a verified implicit can supply an omitted Small radius.
-        let base_radius = match tt_entry.and_then(|e| e.get("radius")) {
-            Some(r) => r
-                .as_u64()
-                .and_then(|n| u16::try_from(n).ok())
-                .filter(|&n| n > 0),
-            None => named_base
-                .filter(|base| {
-                    base.id.contains("/Jewels/")
-                        && base
-                            .implicit_mods
-                            .iter()
-                            .any(|id| id == "JewelRadiusImplicit")
-                })
-                .and_then(|_| pack.jewel_radii.get("Small").map(|r| r[0])),
-        }
-        .filter(|_| !is_ring && jewel_unique.is_some());
-        // A tree type establishes colour even when the item has no display name.
-        // It cannot supply an implicit radius for an unidentified item.
-        let jewel_base = tt_entry
-            .and_then(|e| e.get("type")?.as_str())
-            .and_then(|kind| pack.base_item(&format!("Metadata/Items/Jewels/{kind}")))
-            .filter(|b| Colour::from_base(&b.id).is_some())
-            .or(named_base)
-            .or_else(|| {
-                let kind = match base_name.rsplit(' ').next()? {
-                    "Ruby" | "红玉" | "紅寶石" => "JewelStr",
-                    "Emerald" | "绿宝石" | "翡翠" | "綠寶石" => "JewelDex",
-                    "Sapphire" | "蓝宝石" | "蓝玉" | "藍寶石" => "JewelInt",
-                    _ => return None,
-                };
-                pack.base_item(&format!("Metadata/Items/Jewels/{kind}"))
-            });
-        let grant_start = build.radius_jewel_grants.len();
-
-        let (packets, anoints) = socket.insert((Vec::new(), Vec::new()));
-        let mut grants = RadiusGrants::default();
-        let mut jewel_historic = 0u8;
-        if let Some(descriptions) = jewel["mod_descriptions"].as_array() {
-            let lines = descriptions
-                .iter()
-                .flat_map(|md| array_field(md, "values"))
-                .filter_map(Value::as_str);
-            import.decode_mod_lines(
-                lines,
-                SlotKind::Jewel,
-                &format!("wg_tree_jewel:{gid}"),
-                ModContext::Tree(base_radius.map(|_| &mut grants)),
-                &mut jewel_historic,
-                packets,
-                anoints,
-            )?;
-            let rune_from = packets.len();
-            let [_, _, rune_mods] = item_mods(jewel);
-            import.decode_mod_lines(
-                rune_mods,
-                SlotKind::Jewel,
-                &format!("wg_tree_jewel:{gid}:rune"),
-                ModContext::Plain,
-                &mut jewel_historic,
-                packets,
-                anoints,
-            )?;
-            for packet in &mut packets[rune_from..] {
-                packet.provenance.mod_tags = Some("".into());
-            }
-        } else {
-            for (suffix, mods) in ["", ":enchant", ":rune"].into_iter().zip(item_mods(jewel)) {
-                let from = packets.len();
-                import.decode_mod_lines(
-                    mods,
-                    SlotKind::Jewel,
-                    &format!("wg_tree_jewel:{gid}{suffix}"),
-                    if suffix == ":rune" {
-                        ModContext::Plain
-                    } else {
-                        ModContext::Tree(base_radius.map(|_| &mut grants))
-                    },
-                    &mut jewel_historic,
-                    packets,
-                    anoints,
-                )?;
-                if suffix == ":rune" {
-                    for packet in &mut packets[from..] {
-                        packet.provenance.mod_tags = Some("".into());
-                    }
-                }
-            }
-        }
-        let jewel_unique_name = (jewel_unique == Some(true))
-            .then(|| resolve_unique_jewel_name(pack, zh_cn, decoder, jewel))
-            .flatten();
-        for packet in &mut *packets {
-            packet.provenance.unique = jewel_unique;
-            if packet.provenance.entity_id.is_empty()
-                && let Some(base) = jewel_base
-            {
-                packet.provenance.entity_id = base.id.clone();
-            }
-            if packet.provenance.unique_name.is_none()
-                && let Some(name) = &jewel_unique_name
-            {
-                packet.provenance.unique_name = Some(name.clone().into_boxed_str());
-            }
-        }
-        if base_radius.is_some() {
-            grants.finish(
-                pack,
-                gid,
-                base_radius,
-                packets,
-                &mut build.radius_jewel_grants,
-            );
-            if jewel_unique == Some(true) && build.radius_jewel_grants.len() > grant_start {
-                build.unique_radius_jewel_sockets.insert(gid);
-            }
-            let before = packets.len();
-            packets.retain(|p| !p.slots.is_empty());
-            import.decoded -= before - packets.len();
-        }
-        let needs_base = jewel_base.is_some_and(|b| {
-            pack.jewel_limits.contains_key(&b.id) || Colour::from_base(&b.id).is_some()
-        });
-        if packets.is_empty() && (jewel_unique_name.is_some() || needs_base) {
-            packets.push(SourcePacket {
-                instance_id: crate::types::SourceInstanceId(format!("wg_tree_jewel:{gid}:meta")),
-                domain: SourceDomain::Item {
-                    slot: SlotKind::Jewel,
-                    is_local_section: false,
-                },
-                slots: Vec::new(),
-                provenance: crate::types::Provenance {
-                    entity_id: jewel_base.map(|b| b.id.clone()).unwrap_or_default(),
-                    unique: jewel_unique,
-                    unique_name: jewel_unique_name.map(String::into_boxed_str),
-                    ..Default::default()
-                },
-            });
-        }
-    }
-    for (gid, (packets, anoints)) in jewels {
-        if !packets.is_empty() {
-            build.socketed_jewels.push((gid, packets));
-        }
-        if !anoints.is_empty() {
-            build.socketed_jewel_anoints.push((gid, anoints));
-        }
-    }
-    build.refresh_jewel_colours();
+    import.tree_jewels(share.jewel_data, &share.talent_tree.jewel_data, &mut build)?;
 
     // WeGame reports the displayed level, including any bonus from linked supports.
     for (si, mut skill) in share.skills.into_iter().enumerate() {

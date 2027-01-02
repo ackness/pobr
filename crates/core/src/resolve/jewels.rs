@@ -1,6 +1,49 @@
 //! Jewel pairs depend on the bases still contributing to this evaluation.
-use super::{BuildSpec, SourcePacket, is_player_jewel};
+use super::{
+    BaseItemRecord, BuildSpec, GamePack, SlotKind, SourceDomain, SourceInstanceId, SourcePacket,
+    is_player_jewel,
+};
 use crate::ConditionKey;
+
+/// A jewel can affect limits and colour pairs even when it has no ordinary modifiers.
+/// Such a marker describes the item, so it must not count as a decoded modifier.
+pub(crate) fn attach_identity(
+    packets: &mut Vec<SourcePacket>,
+    start: usize,
+    pack: Option<&GamePack>,
+    base: Option<&BaseItemRecord>,
+    unique: Option<bool>,
+    name: Option<&str>,
+    marker_id: impl FnOnce() -> String,
+) {
+    if packets.len() == start {
+        let needed = base.is_some_and(|b| {
+            Colour::from_base(&b.id).is_some()
+                || pack.is_some_and(|p| p.jewel_limits.contains_key(&b.id))
+        }) || name
+            .is_some_and(|n| pack.is_none_or(|p| p.jewel_limits.contains_key(n)));
+        if !needed {
+            return;
+        }
+        packets.push(SourcePacket {
+            instance_id: SourceInstanceId(marker_id()),
+            domain: SourceDomain::Item {
+                slot: SlotKind::Jewel,
+                is_local_section: false,
+            },
+            slots: Vec::new(),
+            provenance: Default::default(),
+        });
+    }
+    for p in &mut packets[start..] {
+        let meta = &mut p.provenance;
+        meta.unique = unique;
+        if let Some(base) = base {
+            meta.entity_id.clone_from(&base.id);
+        }
+        meta.unique_name = name.map(Into::into);
+    }
+}
 
 pub(crate) enum Colour {
     Ruby,
