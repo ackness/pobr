@@ -1,5 +1,7 @@
 //! Skill-local modifiers evaluated for both the selected skill and other linked groups.
-use super::{FlagId as F, ModKey as K, ModView, TagMask as T, UnsupLog};
+use super::{
+    ActorInputs, BuildSpec, FlagId as F, ModKey as K, ModView, PipelineCtx, TagMask as T, UnsupLog,
+};
 use crate::SkillLevelRecord;
 use std::collections::BTreeMap;
 
@@ -88,48 +90,77 @@ impl Cooldown {
     }
 }
 
+impl BuildSpec {
+    fn allows_boost(&self, ctx: T, timer: K) -> bool {
+        use crate::resolve::has_ci;
+        if ctx.intersects(T::TOTEM | T::TRIGGERED)
+            || has_ci(&self.active_skill_types, "UsedByProxy")
+        {
+            return false;
+        }
+        match timer {
+            K::AncestralInterval => !has_ci(&self.active_skill_types, "CannotSpiritStrike"),
+            K::VampiricBoostInterval => ctx.contains(T::STRIKE),
+            _ => false,
+        }
+    }
+
+    pub(super) fn uses_local_strike_timer(&self, ctx: T, timer: K) -> bool {
+        self.spell_base.is_none()
+            && self.attack_base.is_none()
+            && ctx.contains(T::STRIKE)
+            && self.allows_boost(ctx, timer)
+    }
+}
+
 impl super::StatSnapshot {
     fn boost_ready(&self, var: crate::ScenarioVar, interval: f64) -> bool {
         interval > 0. && self.vars.get(&var).is_none_or(|&t| t >= interval)
     }
 
-    fn local_strike_interval(
-        actors: &super::ActorInputs,
-        uses_weapon: bool,
-        ctx: T,
-        types: &[String],
-        get: impl Fn(&super::LocalWeaponMods) -> f64,
-    ) -> f64 {
-        if !uses_weapon
-            || actors.settled_weapons.len() != 1
-            || !ctx.matches(T::STRIKE, T::TOTEM | T::TRIGGERED)
-            || crate::resolve::has_ci(types, "UsedByProxy")
+    pub(super) fn settle_boosts(
+        &mut self,
+        pctx: PipelineCtx<'_>,
+        actors: &ActorInputs,
+        out: &mut BTreeMap<String, f64>,
+    ) {
+        use crate::{ScenarioVar as V, TargetSel};
+        let (build, ctx) = (pctx.build, pctx.ctx);
+        let local = |timer| match actors.settled_weapons.as_slice() {
+            [weapon] if build.uses_local_strike_timer(ctx, timer) => Some(&weapon.lw),
+            _ => None,
+        };
+        let ancestral = local(K::AncestralInterval).map_or(0., |lw| lw.ancestral_interval);
+        self.ancestral_boost(pctx, actors, ancestral, out);
+
+        let p = actors.mods.view(TargetSel::Player, self);
+        let vampiric = local(K::VampiricBoostInterval).map_or(0., |lw| lw.vampiric_interval);
+        let interval = p.base(K::VampiricBoostInterval, ctx).max(vampiric);
+        super::put_positive(out, "vampiric_boost_interval_seconds", interval);
+        let timed = self.boost_ready(V::SecondsSinceVampiricBoost, interval);
+        if (timed || p.flag(F::VampiricBoost, ctx))
+            && build.allows_boost(ctx, K::VampiricBoostInterval)
         {
-            return 0.;
+            self.vampiric_boosted = true;
+            out.insert("vampiric_boost_active".into(), 1.);
         }
-        get(&actors.settled_weapons[0].lw)
     }
 
-    pub(super) fn ancestral_boost(
+    fn ancestral_boost(
         &mut self,
-        actors: &super::ActorInputs,
-        uses_weapon: bool,
-        ctx: T,
-        types: &[String],
+        pctx: PipelineCtx<'_>,
+        actors: &ActorInputs,
+        local: f64,
         out: &mut BTreeMap<String, f64>,
     ) {
         use crate::{ConditionKey as C, ScenarioVar as V, TargetSel, resolve::has_ci};
+        let (build, ctx) = (pctx.build, pctx.ctx);
         let p = actors.mods.view(TargetSel::Player, self);
         if ctx & (T::NORMAL_STRIKE | T::FINAL_STRIKE) != T::NONE {
             // A second finisher costs a second action. It is not a second hit per use.
             let repeat = p.flag(F::RepeatFinalStrike, ctx);
             out.insert("consecutive_final_strikes".into(), 1. + f64::from(repeat));
         }
-        let local = if has_ci(types, "CannotSpiritStrike") {
-            0.
-        } else {
-            Self::local_strike_interval(actors, uses_weapon, ctx, types, |lw| lw.ancestral_interval)
-        };
         let support_interval = p.base(K::AncestralInterval, ctx);
         let support_timed = support_interval > 0. && p.base(K::AncestralUses, ctx) >= 1.;
         let interval = if support_timed {
@@ -137,9 +168,7 @@ impl super::StatSnapshot {
         } else {
             local
         };
-        if interval > 0. {
-            out.insert("ancestral_interval_seconds".into(), interval);
-        }
+        super::put_positive(out, "ancestral_interval_seconds", interval);
         let parry = p.base(K::BoostsOnParry, ctx);
         let mut pending = false;
         if parry > 0. {
@@ -156,9 +185,7 @@ impl super::StatSnapshot {
         let alternate = p.flag(F::AlternateSlam, ctx) && self.var(V::PriorSlams).floor() % 2. == 1.;
         let ready = self.boost_ready(V::SecondsSinceAncestralBoost, interval);
         if !(ready || alternate || pending || p.flag(F::AncestralReady, ctx))
-            || (ctx & (T::TOTEM | T::TRIGGERED)) != T::NONE
-            || has_ci(types, "UsedByProxy")
-            || has_ci(types, "CannotSpiritStrike")
+            || !build.allows_boost(ctx, K::AncestralInterval)
         {
             return;
         }
@@ -169,38 +196,11 @@ impl super::StatSnapshot {
         };
         self.conditions.insert(C::AncestrallyBoosted);
         out.insert("ancestral_effect_mult".into(), effect * 100.);
-        if ctx.matches(T::STRIKE, T::NONE) || has_ci(types, "SpecialAncestralBoost") {
+        if ctx.contains(T::STRIKE) || has_ci(&build.active_skill_types, "SpecialAncestralBoost") {
             out.insert("ancestral_echoes".into(), 2. * effect);
         } else {
             self.ancestral_bonus = effect;
         }
-    }
-
-    pub(super) fn vampiric_boost(
-        &mut self,
-        actors: &super::ActorInputs,
-        uses_weapon: bool,
-        ctx: T,
-        types: &[String],
-        out: &mut BTreeMap<String, f64>,
-    ) {
-        use crate::{ScenarioVar as V, TargetSel, resolve::has_ci};
-        let p = actors.mods.view(TargetSel::Player, self);
-        let local =
-            Self::local_strike_interval(actors, uses_weapon, ctx, types, |lw| lw.vampiric_interval);
-        let interval = p.base(K::VampiricBoostInterval, ctx).max(local);
-        if interval > 0. {
-            out.insert("vampiric_boost_interval_seconds".into(), interval);
-        }
-        let timed = self.boost_ready(V::SecondsSinceVampiricBoost, interval);
-        if !(timed || p.flag(F::VampiricBoost, ctx))
-            || !ctx.matches(T::STRIKE, T::TOTEM | T::TRIGGERED)
-            || has_ci(types, "UsedByProxy")
-        {
-            return;
-        }
-        self.vampiric_boosted = true;
-        out.insert("vampiric_boost_active".into(), 1.);
     }
 }
 
@@ -312,6 +312,31 @@ impl ModView<'_> {
             row.insert("repeat_damage_mult".into(), 100. * damage);
         }
         (count, damage)
+    }
+
+    pub(crate) fn report_cascades(self, ctx: T, mut put: impl FnMut(&str, f64)) {
+        let cascades = self.base(K::SpellCascadesPerSide, ctx);
+        if cascades > 0. {
+            put("cascades_per_side", cascades);
+            let area = self.inc(K::CascadeSideArea, ctx);
+            if area != 0. {
+                put("cascade_side_area_pct", area);
+            }
+        }
+    }
+
+    pub(crate) fn report_rearms(self, ctx: T, linked: bool, mut put: impl FnMut(&str, f64)) {
+        if linked || ctx.intersects(T::HAZARD | T::TRAP | T::GRENADE) {
+            let mut chance = self.base(K::RearmChance, ctx).max(0.);
+            // Grenades can explode twice. Trap and hazard chances roll over above 100%.
+            if ctx.contains(T::GRENADE) {
+                chance = chance.min(100.);
+            }
+            if linked || chance > 0. {
+                put("rearm_chance_pct", chance);
+                put("expected_rearms", chance / 100.);
+            }
+        }
     }
 
     pub(super) fn echoes(self, ctx: T, mut put: impl FnMut(&str, f64)) -> f64 {
@@ -551,427 +576,6 @@ impl ModView<'_> {
                 put(key, loss);
             }
         }
-    }
-
-    fn defiler_use(self, ctx: T, can_hit: bool, row: &mut BTreeMap<String, f64>) {
-        use crate::ScenarioVar::DefilerStacks;
-        if !ctx.contains(T::BONE) {
-            return;
-        }
-        let gain = self.base(K::StackGain(DefilerStacks), T::NONE);
-        if gain > 0. && can_hit && self.snap.has_cond(crate::ConditionKey::EnemyRareOrUnique) {
-            row.insert("defiler_on_bone_hit_rare_unique_pct".into(), gain.min(100.));
-        }
-        let stacks = self.snap.var(DefilerStacks);
-        if stacks >= 1. && self.flag(F::BoneSpellConsumesDefiler, ctx) {
-            row.insert("defiler_consumed_on_use".into(), 1.);
-            row.insert("expected_defiler_left".into(), stacks - 1.);
-        }
-    }
-
-    pub(super) fn rage_on_hit(self, ctx: T) -> f64 {
-        if self.flag(F::CannotGainRageDuringUse, ctx) {
-            return 0.;
-        }
-        self.eval(K::GainOnHit, ctx | T::RAGE, 0.).max(0.)
-    }
-
-    /// Per-event chances are not sustained buffs. Use the actual number of eligible kills.
-    pub(super) fn event_rewards(
-        self,
-        ctx: T,
-        build: &super::BuildSpec,
-        row: &mut BTreeMap<String, f64>,
-    ) {
-        use crate::ScenarioVar as V;
-        let can_hit = build.can_hit() && !self.snap.inhibited;
-        self.defiler_use(ctx, can_hit, row);
-        let kills = self.snap.var(V::EnemiesKilledRecently).floor().max(0.);
-        // The monster grants these extra charges. Fixed rewards from the killing skill are separate.
-        let charges = self.inc(K::EnemyChargesGranted, T::FLASK);
-        if charges != 0. {
-            row.insert("enemy_flask_charge_bonus_pct".into(), charges);
-        }
-        let knockback = self.base(K::KnockbackLimit, ctx);
-        if knockback > 0. {
-            row.insert("knockback_distance_limit_m".into(), knockback);
-        }
-        if !self.snap.inhibited {
-            self.settle_on_use_resource_loss(
-                ctx | super::skill_elem_mask(&build.active_skill_types),
-                |k, v| {
-                    row.insert(k.into(), v);
-                },
-            );
-        }
-        let limit = self.base(K::LightningArrowTargets, ctx);
-        if limit > 0. {
-            row.insert("lightning_arrow_extra_target_limit".into(), limit);
-            if let Some(n) = self.snap.count(V::NearbySecondaryEnemies) {
-                row.insert("lightning_arrow_extra_targets".into(), n.min(limit));
-            }
-        }
-        let pool = self.leech_pool(T::LIFE);
-        for (kind, event) in [
-            (K::BloodLossOnKill, "on_kill"),
-            (K::BloodLossConsumed, "consumed"),
-        ] {
-            let pct = self.base(kind, ctx);
-            if pct > 0. {
-                let resource = if pool == T::ES { "es" } else { "life" };
-                row.insert(
-                    format!("{resource}_per_100_blood_loss_{event}"),
-                    pct * self.leech_mult(pool),
-                );
-            }
-        }
-        for (tag, reward) in [(T::ES, "recharge"), (T::ONSLAUGHT, "onslaught")] {
-            let pct = self.base(K::OnKillChance, ctx | tag).clamp(0., 100.);
-            if pct > 0. {
-                row.insert(format!("{reward}_on_kill_pct"), pct);
-                if kills > 0. {
-                    row.insert(
-                        format!("{reward}_recent_proc_pct"),
-                        100. * (1. - (1. - pct / 100.).powf(kills)),
-                    );
-                }
-            }
-        }
-        for (tag, name, seconds) in [
-            (T::DEBILITATE, "debilitate", 1.),
-            (T::HINDER, "hinder", 4.),
-            (T::DAZE, "daze", 8.),
-            (T::CRUSH, "crush", 4.),
-            (T::ONSLAUGHT, "onslaught", 4.),
-        ] {
-            let duration = self.mult(K::BuffDuration, tag);
-            let chance = if can_hit {
-                self.chance_on_hit(ctx, tag)
-            } else {
-                0.
-            };
-            if chance > 0. {
-                row.insert(format!("{name}_on_hit_pct"), 100. * chance);
-            }
-            if chance > 0. || duration != 1. {
-                row.insert(format!("{name}_duration_seconds"), seconds * duration);
-            }
-        }
-        let daze = self.mult(K::BuffEffect, T::DAZE);
-        if daze != 1. {
-            row.insert("daze_stun_bonus_pct".into(), 50. * daze);
-        }
-        let impale_mag = self.mult(K::ImpaleMagnitude, ctx);
-        if impale_mag != 1. {
-            row.insert("impale_magnitude_mult".into(), 100. * impale_mag);
-        }
-        let infinite_curse =
-            ctx.matches(T::CURSE, T::NONE) && self.flag(F::InfiniteCurseDuration, ctx);
-        if ctx.matches(T::CURSE, T::NONE) {
-            let is_aura =
-                ctx.matches(T::AURA, T::NONE) || super::actors::is_aura_skill(build, None);
-            if infinite_curse {
-                row.insert("infinite_duration".into(), 1.);
-            } else if !is_aura {
-                let eff = self.inc(K::CurseEffect, T::CURSE);
-                if eff != 0. {
-                    row.insert("curse_effect_bonus_pct".into(), eff);
-                }
-            }
-        }
-        let curse_dur =
-            (!infinite_curse).then(|| self.base(K::SkillDuration, ctx) * self.duration_mult(ctx));
-        let creates_ground =
-            crate::resolve::has_ci(&build.active_skill_types, "CreatesGroundEffect");
-        self.report_curse_storm_ground(ctx, curse_dur, creates_ground, |k, v| {
-            row.insert(k.into(), v);
-        });
-        let ash = if can_hit {
-            self.base(K::CoverInAshDuration, ctx)
-        } else {
-            0.
-        };
-        if ash > 0. {
-            row.insert("cover_in_ash_on_hit_pct".into(), 100.);
-            row.insert(
-                "cover_in_ash_duration_seconds".into(),
-                ash * self.snap.debuff_duration,
-            );
-        }
-        let no_rage = self.flag(F::CannotGainRageDuringUse, ctx);
-        if no_rage {
-            row.insert("cannot_gain_rage_during_use".into(), 1.);
-        }
-        if self.flag(F::CannotApplyParried, ctx) {
-            row.insert("cannot_apply_parried".into(), 1.);
-        }
-        if self.flag(F::SkillCannotBeStunned, ctx) {
-            row.insert("skill_cannot_be_stunned".into(), 1.);
-        }
-        if can_hit && self.flag(F::IgnoresProximityShield, ctx) {
-            row.insert("ignores_proximity_shield".into(), 1.);
-        }
-        if self.flag(F::InfiniteInfusionPickupRange, ctx) {
-            row.insert("infinite_infusion_pickup_range".into(), 1.);
-        }
-        let parry_frenzy = if can_hit {
-            self.base(K::FrenzyOnParryConsume, ctx)
-        } else {
-            0.
-        };
-        if parry_frenzy > 0. {
-            self.grant_charges(T::FRENZY, parry_frenzy, "on_parry_consume", |k, v| {
-                row.insert(k.into(), v);
-            });
-        }
-        if self.snap.is_sand_disk
-            || crate::resolve::has_ci(&build.active_skill_types, "CreatesSandDisk")
-        {
-            let sd_inc = self.inc(K::SandDiskArea, ctx);
-            let sd_more = self.more(K::SandDiskArea, ctx).max(0.);
-            let sd_area = if self.snap.is_sand_disk {
-                self.mult(K::AreaOfEffect, ctx | T::AREA)
-            } else {
-                self.mult_with_inc(K::AreaOfEffect, ctx | T::AREA, sd_inc) * sd_more
-            };
-            if self.snap.is_sand_disk || sd_inc != 0. || sd_more != 1. {
-                row.insert("sand_disk_area_mult".into(), 100. * sd_area);
-            }
-            if self.flag(F::VampiricSandDisks, ctx) {
-                row.insert("sand_disk_vampiric_phys_more_pct".into(), 30.);
-                row.insert("sand_disk_vampiric_life_leech_pct".into(), 30.);
-            }
-            let sd_dmg = self.more(K::SandDiskDamage, ctx).max(0.);
-            if sd_dmg != 1. {
-                row.insert("sand_disk_damage_mult".into(), 100. * sd_dmg);
-            }
-            let sd_travel = self.mult(K::SandDiskTravel, ctx);
-            if sd_travel != 1. {
-                row.insert("sand_disk_travel_distance_mult".into(), 100. * sd_travel);
-            }
-            let sd_break = self.base(K::SandDiskArmourBreak, ctx);
-            if sd_break > 0. && !self.flag(F::CannotBreakArmour, ctx) {
-                let rarity_mult = if self.snap.has_cond(crate::ConditionKey::EnemyRareOrUnique) {
-                    1.
-                } else if self.snap.has_cond(crate::ConditionKey::EnemyMagic) {
-                    2.
-                } else {
-                    3.
-                };
-                row.insert(
-                    "sand_disk_armour_break".into(),
-                    sd_break * self.armour_break_mult(ctx) * rarity_mult,
-                );
-            }
-        }
-        if let Some(poise) = self
-            .entries(K::ImmobiliseThreshold, T::NONE)
-            .filter_map(|e| self.entry_value(e))
-            .filter(|&v| v > 0. && v <= 100.)
-            .reduce(f64::min)
-            && poise < 100.
-        {
-            row.insert("immobilise_buildup_threshold_pct".into(), poise);
-        }
-        let stealth_darkness = self.base(K::StealthDarknessGain, ctx);
-        if stealth_darkness > 0. {
-            row.insert("stealth_darkness_gained".into(), stealth_darkness);
-        }
-        let minion_death_mana = self.base(K::MinionDeathManaRecoupPct, ctx | T::MINION);
-        if minion_death_mana > 0. {
-            row.insert("mana_recoup_on_minion_death_pct".into(), minion_death_mana);
-        }
-        if self.snap.is_wind_ground_skill {
-            for (dt, key) in [
-                (crate::DamageType::Fire, "wind_ignited_ground_boost_pct"),
-                (crate::DamageType::Cold, "wind_chilled_ground_boost_pct"),
-                (
-                    crate::DamageType::Lightning,
-                    "wind_shocked_ground_boost_pct",
-                ),
-            ] {
-                let ch = self
-                    .base(K::WindGroundBoostChance, T::element_req(dt))
-                    .clamp(0., 100.);
-                if ch > 0. {
-                    row.insert(key.into(), ch);
-                }
-            }
-        }
-        let gain_on_hit = |tags| {
-            if can_hit {
-                self.eval(K::GainOnHit, ctx | tags, 0.)
-            } else {
-                0.
-            }
-        };
-        let gain = if no_rage { 0. } else { gain_on_hit(T::RAGE) };
-        let mana = if ctx.matches(T::NONE, T::TRIGGERED) {
-            self.base(K::OnUseChance, T::MANA).clamp(0., 100.)
-        } else {
-            0.
-        };
-        for (name, value) in [
-            (
-                "rage_on_ignite",
-                if no_rage {
-                    0.
-                } else {
-                    gain_on_hit(T::RAGE | T::IGNITE) - gain
-                },
-            ),
-            ("mana_gain_on_hit", gain_on_hit(T::MANA)),
-            ("expected_mana_on_use", mana * self.snap.max_mana / 1000.),
-            (
-                "onslaught_when_hit_pct",
-                self.base(K::WhenHitChance, T::ONSLAUGHT).clamp(0., 100.),
-            ),
-            (
-                "mark_spread_pct",
-                self.base(K::OnConsumeChance, T::MARK).clamp(0., 100.),
-            ),
-            (
-                "rage_when_hit",
-                if no_rage {
-                    0.
-                } else {
-                    self.base(K::RageWhenHit, ctx)
-                },
-            ),
-            (
-                "rage_per_second",
-                if no_rage {
-                    0.
-                } else {
-                    self.base(K::RageRegen, ctx)
-                },
-            ),
-            (
-                "remnant_reappears_once_seconds",
-                self.base(K::RemnantReappearTime, ctx),
-            ),
-        ] {
-            if value > 0. {
-                row.insert(name.into(), value);
-            }
-        }
-        let no_loss = self.flag(F::NoInherentRageLoss, T::NONE);
-        let decay = self.mult(K::RageDecay, T::NONE);
-        let delay = self.base(K::RageLossDelay, T::NONE);
-        let rate = self.mult(K::RageLossDelay, T::NONE);
-        if no_loss {
-            row.insert("no_inherent_rage_loss".into(), 1.);
-            row.insert("rage_loss_per_second".into(), 0.);
-        } else if decay != 1. || delay != 0. || rate != 1. || self.snap.var(V::Rage) > 0. {
-            let rules = &self.snap.constants;
-            let loss = rules.base_rage_loss_per_minute / 60. * decay.max(0.);
-            row.insert(
-                "rage_loss_per_second".into(),
-                if rate > 0. { loss } else { 0. },
-            );
-            if rate > 0. {
-                row.insert(
-                    "rage_loss_delay_seconds".into(),
-                    (rules.base_rage_loss_delay_ms / 1000. + delay).max(0.) / rate,
-                );
-            }
-        }
-        let max_chance = self.base(K::MaxRageOnGain, ctx).clamp(0., 100.) / 100.;
-        let rage = self.snap.var(V::Rage);
-        let room = self.snap.max_rage - rage;
-        if max_chance > 0. {
-            row.insert("max_rage_on_gain_pct".into(), 100. * max_chance);
-            if gain > 0. {
-                row.insert(
-                    "expected_rage_gained".into(),
-                    room * max_chance + gain.min(room) * (1. - max_chance),
-                );
-            }
-        }
-        if gain > 0.
-            && self.flag(F::LoseRageAtMaximum, T::NONE)
-            && self.base(K::UseThreshold, T::RAGE) == 0.
-        {
-            // Both a maximum roll and a normal gain reaching the cap empty the pool.
-            row.insert(
-                "expected_rage_after_hit".into(),
-                if gain >= room {
-                    0.
-                } else {
-                    (rage + gain) * (1. - max_chance)
-                },
-            );
-        }
-        let used = build
-            .skill_costs
-            .as_ref()
-            .and_then(|c| c.infusion)
-            .map_or_else(
-                || self.base(K::InfusionUse, ctx),
-                |tag| f64::from(tag != T::NONE && !self.snap.inhibited),
-            );
-        if used > 0. {
-            let keep = self.base(K::InfusionRetention, ctx).clamp(0., 100.);
-            row.insert(
-                "expected_infusions_removed".into(),
-                used * (1. - keep / 100.),
-            );
-        }
-        if !build.deals_no_damage && !self.snap.inhibited {
-            let (explode_pct, explode_life_pct) = self.on_kill_explosions();
-            if explode_pct > 0. {
-                row.insert("explode_on_kill_pct".into(), explode_pct);
-                row.insert("explode_enemy_life_pct".into(), explode_life_pct);
-            }
-        }
-        if can_hit {
-            let overkill = self.base(K::OverkillSplashPct, T::NONE).max(0.);
-            if overkill > 0. {
-                row.insert("overkill_splash_pct".into(), overkill);
-            }
-            if self.flag(F::DestroyOnKill, T::NONE) {
-                row.insert("destroy_on_kill".into(), 1.);
-            }
-        }
-        if ctx.matches(T::WARCRY, T::NONE) {
-            let warcry_explode = self.base(K::WarcryCorpseExplodePct, ctx).max(0.);
-            if warcry_explode > 0. {
-                row.insert("warcry_corpse_explode_pct".into(), warcry_explode);
-            }
-        }
-        let active_types = &build.active_skill_types;
-        let chance = self.base(K::JaggedGroundChance, ctx).clamp(0., 100.);
-        let creates_jagged = chance > 0.
-            && !build.deals_no_damage
-            && !self.snap.inhibited
-            && ctx.contains(T::SLAM)
-            && !crate::resolve::has_ci(active_types, "CannotCreateJaggedGround");
-        if creates_jagged {
-            row.insert("jagged_ground_chance_pct".into(), chance);
-            row.insert("jagged_ground_slow_pct".into(), self.jagged_ground_slow());
-        }
-        let duration = if creates_jagged {
-            self.mult(K::GroundDuration, ctx | T::JAGGED_GROUND)
-        } else {
-            self.global().mult(K::GroundDuration, T::JAGGED_GROUND)
-        };
-        if creates_jagged || duration != 1. {
-            // GameConstants.JaggedGroundBaseDurationMs is 4000.
-            row.insert("jagged_ground_duration_seconds".into(), 4. * duration);
-        }
-        if !self.snap.inhibited
-            && ctx.matches(T::SPELL, T::INDIRECT)
-            && !crate::resolve::has_ci(active_types, "Persistent")
-            && !crate::resolve::has_ci(active_types, "HasReservation")
-            && let Some(interval) = self
-                .entries(K::FreeSelfSpellInterval, ctx)
-                .filter_map(|e| self.entry_value(e))
-                .filter(|&s| s > 0.)
-                .reduce(f64::min)
-        {
-            row.insert("free_upfront_spell_interval_seconds".into(), interval);
-        }
-        self.charge_events(ctx, can_hit, row);
     }
 
     pub(super) fn report_curse_storm_ground(

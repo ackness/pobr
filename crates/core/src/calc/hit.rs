@@ -2,6 +2,8 @@
 //! non-recursive gain-as-extra, Lucky damage expectation, PoE2 accuracy hit chance, and
 //! zero-floored resistance penetration.
 
+mod player;
+
 use serde::{Deserialize, Serialize};
 
 use super::{DamageType, FlagId as F, ModKey as K, TagMask as T, TargetSel};
@@ -37,15 +39,7 @@ impl super::ActorInputs {
             base_max: base,
             ..Default::default()
         };
-        let hit = super::resolve_5elem_hit(
-            build,
-            self,
-            snap,
-            &source,
-            (T::THORNS, 1.),
-            Some(&super::mod_store::NO_LINKS),
-            None,
-        );
+        let hit = p.resolve_hit(build, &source, T::THORNS, 1., None);
         row.insert("thorns_crit_chance".into(), hit.crit_chance);
         p.on_damage(T::THORNS, &source, &hit, row);
         hit.avg_hit
@@ -213,6 +207,10 @@ impl DamageTaken {
         self.rolls().map(|r| r.weight * f(r.hit)).sum()
     }
 
+    pub(super) fn total(&self) -> f64 {
+        self.expected(|v| v.iter().sum())
+    }
+
     pub(super) fn by_type(&self) -> [f64; 5] {
         std::array::from_fn(|i| self.expected(|v| v[i]))
     }
@@ -280,6 +278,19 @@ impl super::ModView<'_> {
             return 0.;
         }
         self.mult(K::ArmourBreakAmount, ctx) * (1. + self.snap.mark.armour_break / 100.)
+    }
+
+    /// Heavy Stun and Sand Disks scale break by rarity before any percentage cap.
+    pub(super) fn armour_break_by_rarity(self, ctx: T, amount: f64) -> f64 {
+        use super::ConditionKey::{EnemyMagic, EnemyRareOrUnique};
+        let rarity = if self.snap.has_cond(EnemyRareOrUnique) {
+            1.
+        } else if self.snap.has_cond(EnemyMagic) {
+            2.
+        } else {
+            3.
+        };
+        amount * self.armour_break_mult(ctx) * rarity
     }
 
     // Break from damage uses the hit the enemy took. It cannot change that same hit.
@@ -484,6 +495,17 @@ pub(crate) struct ResolvedHit {
     pub stun_buildup: f64,
 }
 
+impl ResolvedHit {
+    /// The stored critical chance includes misses. A landed hit only rolls against this share.
+    pub(crate) fn crit_on_hit(&self) -> f64 {
+        if self.hit_chance > 0. {
+            (self.crit_chance / self.hit_chance).clamp(0., 1.)
+        } else {
+            0.
+        }
+    }
+}
+
 /// A hidden split applies only to the base. Local physical rolls and quality come later.
 pub(super) fn settle_weapon_base(
     w: &super::WeaponSpec,
@@ -594,12 +616,23 @@ impl HitStageTrace {
     }
 }
 
+/// Prohibitions act on each destination after all conversions and gains.
+pub(super) fn damage_channels(blocked: T) -> impl Iterator<Item = (DamageType, T)> {
+    DamageType::ALL
+        .into_iter()
+        .map(|dt| (dt, T::damage_ctx(dt)))
+        .filter(move |(_, tags)| !tags.intersects(blocked))
+}
+
 /// Keep inherent extras separate until global gains have read their base.
-pub(crate) fn apply_conversion_and_gain(
+pub(super) fn apply_conversion_and_gain(
     base: [f64; 5],
-    table: &ConversionTable,
+    table: Option<&ConversionTable>,
     mut trace: Option<&mut HitStageBound>,
 ) -> [f64; 5] {
+    let Some(table) = table else {
+        return base;
+    };
     let skill = redistribute(base, &table.skill, true);
     let after_conv = redistribute(skill, &table.global, true);
     if let Some(t) = trace.as_deref_mut() {
@@ -659,15 +692,24 @@ fn expected_roll_prob(min: f64, max: f64, luck_frac: f64) -> f64 {
 }
 
 impl super::ModView<'_> {
+    /// A fixed minion hit has no independent upper roll or added weapon range.
+    pub(crate) fn converted_hit(
+        self,
+        ctx: T,
+        base: [f64; 5],
+    ) -> impl Iterator<Item = (DamageType, T, f64)> {
+        let damage = apply_conversion_and_gain(base, self.conversions(ctx, true).as_ref(), None);
+        damage_channels(self.prohibited_damage(ctx))
+            .map(move |(dt, tags)| (dt, ctx | tags, damage[dt.idx()]))
+    }
+
     /// Apply damage prohibitions to the final type, after any hit conversion.
     pub(crate) fn prohibited_damage(self, ctx: T) -> T {
         let mut blocked = T::NONE;
         if self.flag(F::AvatarOfFire, ctx) {
             blocked |= T::PHYS | T::COLD | T::LIGHTNING | T::CHAOS;
         }
-        if self.target == TargetSel::Player
-            && self.snap.elemental_archon
-            && ctx.matches(T::SPELL, T::NONE)
+        if self.target == TargetSel::Player && self.snap.elemental_archon && ctx.contains(T::SPELL)
         {
             blocked |= T::PHYS | T::CHAOS;
         }
@@ -759,7 +801,7 @@ impl super::ModView<'_> {
         rating * (1. - 0.9 * penalty * t).max(0.)
     }
 
-    pub(super) fn accuracy_and_crit(
+    fn accuracy_and_crit(
         self,
         build: &super::BuildSpec,
         hand: &super::LocalWeaponMods,

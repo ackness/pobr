@@ -1,21 +1,22 @@
 //! Stage 2 actor input settlement: packet filtering, modifier applicability checks,
 //! local weapon aggregation (`TargetSel::SelfItem`), and actor `ModStore` routing.
 
+mod applicability;
+mod requirements;
 mod templates;
 
 use std::collections::BTreeMap;
 
 use crate::plugins::Action;
 use crate::rules::{
-    AdaptationStat, AggMode, BoundEffect, BuffWindow, ConditionKey, CoverageGate, EffectOp, FlagId,
-    ModKey, ModTag, ScenarioVar, TagMask, TargetSel, ValueExpr,
+    AggMode, BoundEffect, BuffWindow, ConditionKey, CoverageGate, EffectOp, FlagId, ModKey, ModTag,
+    TagMask, TargetSel, ValueExpr,
 };
 use crate::types::{DamageType, SlotKind, SourceInstanceId, StatSlot};
 
 use super::{
-    BuildSpec, ModStore, PKT_ACTIVE, PKT_MINION, PKT_PLAYER, PKT_REJECTED, PKT_SKILL_SRC,
-    ResolvedBuild, StatSnapshot, WeaponSpec, buffs, charges, eval_tags, hit, is_pos_finite,
-    minions, mod_store, skill_charges, skill_elem_mask,
+    BuildSpec, ModStore, PKT_MINION, PKT_PLAYER, PKT_REJECTED, PKT_SKILL_SRC, PipelineCtx,
+    ResolvedBuild, StatSnapshot, WeaponSpec, buffs, charges, eval_tags, hit, minions, mod_store,
 };
 
 type ArchonGrants = crate::plugins::archon::Grants;
@@ -27,6 +28,7 @@ pub(crate) struct ActorInputs {
     pub settled_squire_weapons: Vec<SettledWeapon>,
     pub archon_duration: Option<f64>,
     pub has_charm_buff: bool,
+    pub(super) has_puppet_consumer: bool,
     pub mods: ModStore,
 }
 
@@ -183,7 +185,7 @@ impl LocalWeaponMods {
             }
             ModKey::ArmourBreakFromDamage => self.break_from_damage += ev,
             ModKey::PhysicalLeech => {
-                self.physical_leech[usize::from((req & TagMask::MANA) != TagMask::NONE)] += ev;
+                self.physical_leech[usize::from(req.intersects(TagMask::MANA))] += ev;
             }
             ModKey::Penetration => DamageType::ALL
                 .into_iter()
@@ -252,14 +254,15 @@ struct ActorBuildCtx<'a> {
 
 impl<'a> ActorBuildCtx<'a> {
     fn new(
-        build: &'a BuildSpec,
+        pctx: PipelineCtx<'a>,
         resolved: &'a ResolvedBuild,
-        pack: Option<&'a crate::GamePack>,
-        ctx: TagMask,
         init_snap: &'a StatSnapshot,
-        buffs: &'a [buffs::BuffInput],
-        tactician_totem_buff: Option<&'a str>,
+        skills: &'a crate::resolve::SkillInputs,
     ) -> Self {
+        let PipelineCtx {
+            build, pack, ctx, ..
+        } = pctx;
+        let buffs = &skills.buffs;
         let action_limit = resolved.action.and_then(Action::limit_scope);
         let limited = resolved.limit.is_some()
             || resolved.shade.is_some_and(|s| s.limited)
@@ -267,13 +270,9 @@ impl<'a> ActorBuildCtx<'a> {
             || (crate::resolve::has_ci(&build.active_skill_types, "CreatesBuriedBlades")
                 && crate::resolve::has_ci(&build.active_skill_types, "Limit"));
         let has_main_minion_or_pack = build.minion.is_some()
-            || buffs.iter().any(|b| {
-                b.pack.is_some()
-                    && build
-                        .skill_level
-                        .as_ref()
-                        .is_some_and(|(id, _)| id == &b.id)
-            });
+            || buffs
+                .iter()
+                .any(|b| b.pack.is_some() && build.selected_skill_id() == Some(&b.id));
         let main_has_infernal_legion = has_main_minion_or_pack
             && resolved.effects.iter().any(|(_, _, _, e)| {
                 matches!(
@@ -308,28 +307,31 @@ impl<'a> ActorBuildCtx<'a> {
             global_double_charges: charges::double_effect_kinds(build, resolved, buffs, false),
             action_limit,
             limited,
-            skill_tags: ctx | skill_elem_mask(&build.active_skill_types),
+            skill_tags: pctx.skill_tags(),
             main_has_infernal_legion,
             any_pack_has_infernal_legion,
-            tactician_totem_buff,
+            tactician_totem_buff: skills.tactician_buff.as_deref(),
         }
     }
 
+    /// A secondary companion takes global grants, never the main skill's links.
+    fn minion_target(&self, is_src: bool) -> Option<&crate::MinionSpec> {
+        self.build
+            .minion
+            .as_ref()
+            .filter(|m| !is_src || !m.is_secondary)
+    }
+
+    fn has_pack_target(&self, is_src: bool) -> bool {
+        self.buffs
+            .iter()
+            .any(|b| b.pack.is_some() && (!is_src || self.build.selected_skill_id() == Some(&b.id)))
+    }
+
     fn has_minion_target(&self, need_damage: bool, is_src: bool) -> bool {
-        let active_minion =
-            self.build.minion.as_ref().is_some_and(|m| {
-                (!need_damage || !m.deals_no_damage) && (!is_src || !m.is_secondary)
-            });
-        active_minion
-            || self.buffs.iter().any(|b| {
-                b.pack.is_some()
-                    && (!is_src
-                        || self
-                            .build
-                            .skill_level
-                            .as_ref()
-                            .is_some_and(|(id, _)| id == &b.id))
-            })
+        self.minion_target(is_src)
+            .is_some_and(|m| !need_damage || !m.deals_no_damage)
+            || self.has_pack_target(is_src)
     }
 
     fn has_mod(&self, wanted: ModKey, tags: TagMask, source: Option<&SourceInstanceId>) -> bool {
@@ -337,15 +339,6 @@ impl<'a> ActorBuildCtx<'a> {
             matches!(e.op, EffectOp::Mod { key, req, .. } if key == wanted && req == tags)
                 && source.is_none_or(|id| &e.instance_id == id)
         })
-    }
-
-    fn hit_player_ok(&self, scope: PacketScope, target: TargetSel, req: TagMask) -> bool {
-        scope.to_p
-            && (target == TargetSel::BuffOwner
-                || (matches!(target, TargetSel::Player | TargetSel::SupportedSkill)
-                    && !(self.build.deals_no_damage
-                        && (scope.is_src || target == TargetSel::SupportedSkill))))
-            && !req.intersects(TagMask::UNMODELED_TAGS)
     }
 
     fn bind_packet_scope(&self, raw_slot: SlotKind, pkt_flags: u8, op: &EffectOp) -> PacketScope {
@@ -356,8 +349,8 @@ impl<'a> ActorBuildCtx<'a> {
         // A quiver's local attack rolls belong to the bow that fires it.
         let slot = if raw_slot == SlotKind::Quiver
             && matches!(op, EffectOp::Mod { target: TargetSel::SelfItem, req, .. }
-                if req.matches(TagMask::ATTACK, TagMask::NONE))
-            && weapon_context(self.build, SlotKind::WeaponMain).matches(TagMask::BOW, TagMask::NONE)
+                if req.contains(TagMask::ATTACK))
+            && weapon_context(self.build, SlotKind::WeaponMain).contains(TagMask::BOW)
         {
             SlotKind::WeaponMain
         } else {
@@ -424,887 +417,6 @@ impl<'a> ActorBuildCtx<'a> {
         }
     }
 
-    fn check_projectile_mod(
-        &self,
-        scope: PacketScope,
-        kind: crate::ProjectileStat,
-        req: TagMask,
-        exc: TagMask,
-        v0: f64,
-    ) -> Applicability {
-        use crate::ProjectileStat as P;
-        if kind == P::PierceChance && !self.ctx.intersects(TagMask::PROJECTILE) {
-            return Applicability::Inactive("no_projectile");
-        }
-        if !self.ctx.matches(TagMask::PROJECTILE | req, exc) || self.build.deals_no_damage {
-            return Applicability::Reject("unexecuted_mod_key");
-        }
-        let path_dependent = matches!(kind, P::AfterPierce | P::AfterFork | P::AfterChain);
-        if path_dependent && self.build.scenario.projectile.is_none() {
-            return Applicability::Reject("missing_scenario_input:projectile");
-        }
-        let flag = matches!(
-            kind,
-            P::CannotPierce
-                | P::CannotFork
-                | P::CannotChain
-                | P::Fork
-                | P::AlwaysPierce
-                | P::PierceAfterFork
-        );
-        let ok = match kind {
-            P::ChainChance if req == TagMask::ATTACK => {
-                scope.has_weapon && !scope.is_squire_pkt && self.build.attack_base.is_none()
-            }
-            _ => !flag || v0 == 1.,
-        };
-        ok.into()
-    }
-
-    fn check_minion_or_ailment_mod(
-        &self,
-        scope: PacketScope,
-        target: TargetSel,
-        key: ModKey,
-        req: TagMask,
-        v0: f64,
-    ) -> Option<bool> {
-        let minion_scoped = target == TargetSel::Minion || (scope.to_m && !scope.to_p);
-        let infernal_legion = || {
-            self.main_has_infernal_legion
-                || (!scope.is_src
-                    && target == TargetSel::Minion
-                    && self.any_pack_has_infernal_legion)
-        };
-        match key {
-            ModKey::Flag(FlagId::MeleeSplash) if minion_scoped => {
-                Some(self.has_minion_target(true, scope.is_src) && v0 == 1.)
-            }
-            ModKey::Flag(FlagId::MeleeSplash) => {
-                Some(!self.build.active_skill_types.is_empty() && v0 == 1.)
-            }
-            ModKey::AilmentEffect | ModKey::AilmentFaster
-                if minion_scoped
-                    && !(key == ModKey::AilmentEffect
-                        && req.matches(TagMask::CHILL, TagMask::NONE)) =>
-            {
-                Some(infernal_legion())
-            }
-            ModKey::Flag(FlagId::CannotBuild) if minion_scoped && req == TagMask::IGNITE => {
-                Some(infernal_legion())
-            }
-            ModKey::OnHitChance | ModKey::OnKillChance | ModKey::AilmentChance if minion_scoped => {
-                Some(self.has_minion_target(true, scope.is_src))
-            }
-            ModKey::GainOnHit if target == TargetSel::Minion || scope.to_m => {
-                let scope_req = req.without(TagMask::RAGE);
-                let active_ok = self.build.minion.as_ref().is_some_and(|m| {
-                    !m.deals_no_damage
-                        && (!scope.is_src || !m.is_secondary)
-                        && m.skill_context(self.build, TagMask::MINION)
-                            .matches(scope_req, TagMask::NONE)
-                });
-                let pack_ok = self.buffs.iter().any(|b| {
-                    b.pack.is_some()
-                        && (!scope.is_src
-                            || self
-                                .build
-                                .skill_level
-                                .as_ref()
-                                .is_some_and(|(id, _)| id == &b.id))
-                        && crate::plugins::companions::CompanionPack::ATTACK
-                            .matches(scope_req, TagMask::NONE)
-                });
-                Some(v0 > 0. && req.matches(TagMask::RAGE, TagMask::NONE) && (active_ok || pack_ok))
-            }
-            ModKey::ArmourBreakAmount if target == TargetSel::Minion || scope.to_m => {
-                Some(self.has_minion_target(true, scope.is_src))
-            }
-            ModKey::ArmourBreakFromDamage if target == TargetSel::Minion || scope.to_m => Some(
-                self.build
-                    .minion
-                    .as_ref()
-                    .is_some_and(|m| !m.deals_no_damage && (!scope.is_src || !m.is_secondary)),
-            ),
-            ModKey::ExtraProjectileChance if target == TargetSel::Minion || scope.to_m => {
-                Some(self.build.minion.as_ref().is_some_and(|m| {
-                    (!scope.is_src || !m.is_secondary)
-                        && super::minions::uses_projectiles(
-                            m,
-                            self.build,
-                            m.skill_context(self.build, TagMask::MINION),
-                        )
-                }))
-            }
-            ModKey::MinionInstabilityPct if minion_scoped => {
-                let damageable = self.build.minion.as_ref().is_some_and(|m| {
-                    m.base_life > 0.
-                        && (!scope.is_src || !m.is_secondary)
-                        && !crate::resolve::has_ci(
-                            &self.build.active_skill_types,
-                            "MinionsAreUndamagable",
-                        )
-                }) || (!scope.is_src
-                    && self.buffs.iter().any(|b| b.pack.is_some()));
-                Some(v0 > 0. && damageable)
-            }
-            ModKey::DamageTaken
-            | ModKey::MinionSelfFireTakenPct
-            | ModKey::InfernalLegionLifePct
-            | ModKey::InfernalLegionRadius
-            | ModKey::Armour
-            | ModKey::Evasion
-            | ModKey::PhysDamageReduction
-            | ModKey::GainedEnergyShield
-                if minion_scoped =>
-            {
-                Some(self.has_minion_target(false, scope.is_src))
-            }
-            ModKey::Flag(FlagId::GrantOnslaught) if minion_scoped => {
-                Some(self.has_minion_target(false, scope.is_src) && v0 == 1.)
-            }
-            ModKey::SkillDuration if target == TargetSel::Minion => Some(self.has_minion_dur),
-            _ => None,
-        }
-    }
-
-    fn ground_applicable(
-        &self,
-        scope: PacketScope,
-        key: ModKey,
-        req: TagMask,
-        bound: &BoundEffect,
-    ) -> bool {
-        use crate::resolve::has_ci;
-        let paired = |effect: &BoundEffect| {
-            effect.slot_values.len() == 2
-                && effect.slot_values.iter().all(|s| is_pos_finite(s.value))
-        };
-        if key == ModKey::GroundDuration && req == TagMask::JAGGED_GROUND {
-            return !scope.is_src && scope.to_p;
-        }
-        let freeze = req == TagMask::FREEZE;
-        let valid = match key {
-            ModKey::GroundRadius | ModKey::GroundDuration if freeze => paired(bound),
-            ModKey::GroundDuration => true,
-            ModKey::Flag(FlagId::GroundCannotTrigger) => slot_val(&bound.slot_values, 0) == 1.,
-            _ => slot_val(&bound.slot_values, 0) > 0.,
-        };
-        if !scope.is_src || !valid || scope.to_p == scope.to_m {
-            return false;
-        }
-        if scope.to_p {
-            return has_ci(&self.build.active_skill_types, "CreatesGroundEffect")
-                && (!freeze || self.build.can_hit());
-        }
-        let Some(m) = self.build.minion.as_ref().filter(|m| !m.is_secondary) else {
-            return false;
-        };
-        // The summoner advertises the union of all minion actions. Only the selected
-        // hit can supply a linked ground source for this action.
-        let hit = !m.deals_no_damage && has_ci(&m.skill_types, "Hit");
-        if freeze {
-            return hit;
-        }
-        has_ci(&m.skill_types, "CreatesGroundEffect")
-            || hit
-                && self.effects.iter().any(|(_, mask, _, effect)| {
-                    mask & PKT_MINION != 0
-                        && matches!(
-                            effect.op,
-                            EffectOp::Mod {
-                                key: ModKey::GroundRadius,
-                                ..
-                            }
-                        )
-                        && paired(effect)
-                })
-    }
-
-    fn check_mod_applicability(
-        &self,
-        scope: PacketScope,
-        bound: &BoundEffect,
-        roll: f64,
-        archon: &mut Option<ArchonGrants>,
-        tactician_buff: &mut Option<String>,
-    ) -> Applicability {
-        let EffectOp::Mod {
-            target,
-            key,
-            req,
-            exc,
-            ref tags,
-            ..
-        } = bound.op
-        else {
-            unreachable!()
-        };
-        let v0 = slot_val(&bound.slot_values, 0);
-
-        if key == ModKey::JoltDamageTaken && (v0 != 1. || !is_pos_finite(roll)) {
-            return Applicability::Reject("invalid_skill_parameters");
-        }
-        if !is_pos_finite(roll) && tags.iter().any(|t| matches!(t, ModTag::InvPerStat { .. })) {
-            return Applicability::Reject("unexecuted_mod_key");
-        }
-
-        if req.intersects(TagMask::OFFERING)
-            || tags.contains(&ModTag::from(ConditionKey::TwoDifferentActiveOfferings))
-        {
-            if self.buffs.iter().any(|b| b.offering.is_some()) {
-                // Offering effect is consumed while projecting the buff. A leftover cannot scale it here.
-                if key == ModKey::BuffEffect || scope.is_src {
-                    return Applicability::Reject("unexecuted_mod_key");
-                }
-                return (key != ModKey::AreaOfEffect
-                    || self
-                        .buffs
-                        .iter()
-                        .any(|b| b.offering.is_some() && b.tags.intersects(TagMask::AREA)))
-                .into();
-            }
-            return if self.has_native_target("Offering") {
-                Applicability::Reject("unexecuted_mod_key")
-            } else {
-                Applicability::Inactive("no_active_offering")
-            };
-        }
-
-        if let [ModTag::PerVar { var, .. }] = tags.as_slice() {
-            let active = scope.pkt_flags & PKT_ACTIVE != 0 && scope.to_p;
-            match var {
-                ScenarioVar::ChannelStages => {
-                    return (active
-                        && matches!(
-                            self.action,
-                            Some(Action::StagedProjectile(_) | Action::Flameblast(_))
-                        ))
-                    .into();
-                }
-                ScenarioVar::WhirlwindStages => {
-                    if self.init_snap.vars.contains_key(var) && self.init_snap.count(*var).is_none()
-                    {
-                        return Applicability::Reject("invalid_event_input");
-                    }
-                    return (active && v0 == 1. && self.ctx.matches(req, exc)).into();
-                }
-                _ => {}
-            }
-        }
-        if (matches!(self.action, Some(Action::StagedProjectile(_)))
-            && matches!(
-                key,
-                ModKey::ExtraProjectileChance
-                    | ModKey::DoubleProjectilesChance
-                    | ModKey::ExtraVolleyChance(_)
-                    | ModKey::WildshardsPerCast
-            )
-            || matches!(self.action, Some(Action::EmberFusillade(_)))
-                && matches!(
-                    key,
-                    ModKey::ExtraVolleyChance(8) | ModKey::WildshardsPerCast
-                ))
-            && roll > 0.
-            && self.ctx.matches(req, exc)
-        {
-            return Applicability::Reject("unexecuted_mod_key");
-        }
-        if matches!(key, ModKey::MaxEvade | ModKey::MaxPhysDamageReduction) {
-            return if v0 == 0. {
-                Applicability::Skip
-            } else {
-                (v0 == 1.).into()
-            };
-        }
-        if req == TagMask::COMBO && target == TargetSel::SupportedSkill {
-            return (scope.is_src
-                && scope.to_p
-                && self.ctx.matches(req, exc)
-                && v0 >= 1.
-                && v0.fract() == 0.)
-                .into();
-        }
-        if matches!(
-            key,
-            ModKey::AncestralInterval | ModKey::VampiricBoostInterval
-        ) && target == TargetSel::SelfItem
-        {
-            return self.local_strike_boost_applicable(scope, bound, key, v0);
-        }
-        if target == TargetSel::Shade {
-            if key == ModKey::ExtraLimit && roll.fract() != 0. {
-                return Applicability::Reject("unexecuted_mod_key");
-            }
-            if key == ModKey::HitDamageRedirect
-                || self.shade.is_some()
-                || (!scope.is_src && self.granted_shade)
-            {
-                return Applicability::Allow;
-            }
-            if !self.has_native_target("CreatesShades") {
-                return Applicability::Inactive("no_active_shade");
-            }
-            return Applicability::Reject("unexecuted_mod_key");
-        }
-        if key == ModKey::Flag(FlagId::TacticianTotemAuras) {
-            if scope.to_p && !scope.to_m && !scope.is_src && v0 == 1. && tags.is_empty() {
-                let Some(pack) = self.pack else {
-                    return Applicability::Reject("unexecuted_mod_key");
-                };
-                let Some(buff_id) = self.tactician_totem_buff else {
-                    return Applicability::Inactive("no_active_totem");
-                };
-                if pack
-                    .buff_templates
-                    .get(buff_id)
-                    .is_some_and(|t| !t.stats.is_empty())
-                {
-                    *tactician_buff = Some(buff_id.to_owned());
-                    return Applicability::Allow;
-                }
-            }
-            return Applicability::Reject("unexecuted_mod_key");
-        }
-        if key == ModKey::Flag(FlagId::GrantElementalArchon) {
-            if scope.to_p && !scope.to_m && v0 == 1. {
-                *archon = self.pack.and_then(crate::plugins::archon::grants);
-                return archon.is_some().into();
-            }
-            return Applicability::Reject("unexecuted_mod_key");
-        }
-        if key == ModKey::ArchonOnIgniteChance {
-            if scope.to_p
-                && !scope.to_m
-                && is_pos_finite(v0)
-                && (!scope.is_src || !self.build.deals_no_damage)
-            {
-                *archon = self.pack.and_then(crate::plugins::archon::grants);
-                return archon.is_some().into();
-            }
-            return Applicability::Reject("unexecuted_mod_key");
-        }
-        if let ModKey::Projectile(kind) = key {
-            return self.check_projectile_mod(scope, kind, req, exc, v0);
-        }
-        if key == ModKey::DelayedHitDamagePct && scope.to_p && !is_pos_finite(v0) {
-            return Applicability::Reject("invalid_delayed_hit_damage");
-        }
-        if key == ModKey::CharmManaDrainPct && scope.to_p && !is_pos_finite(v0) {
-            return Applicability::Reject("invalid_flask_parameters");
-        }
-        if matches!(key, ModKey::DoubleArmourChance | ModKey::GuardOnBlockPct) {
-            if key == ModKey::GuardOnBlockPct && !is_pos_finite(v0) {
-                return Applicability::Reject("unexecuted_mod_key");
-            }
-            if self.build.scenario.enemy_hit().is_none() {
-                return Applicability::Reject("missing_scenario_input:enemy_hit_damage");
-            }
-        }
-        if matches!(
-            key,
-            ModKey::GroundRadius
-                | ModKey::GroundDuration
-                | ModKey::GroundRadiusGrowthPerSec
-                | ModKey::GroundRadiusGrowthMax
-                | ModKey::Flag(FlagId::GroundCannotTrigger)
-        ) {
-            return self.ground_applicable(scope, key, req, bound).into();
-        }
-        if let Some(ok) =
-            skill_support_mod_applicable(key, self.ctx, self.build, self.pack, scope.is_src, v0)
-        {
-            return ok.into();
-        }
-        if matches!(
-            key,
-            ModKey::WitherStacksOnHit
-                | ModKey::WitherThresholdChance
-                | ModKey::Flag(FlagId::SurpassingWither)
-        ) && !self.build.can_hit()
-        {
-            return Applicability::Reject("unexecuted_mod_key");
-        }
-        if key == ModKey::WitherThresholdChance
-            && !self
-                .build
-                .scenario
-                .enemy_ailment_threshold
-                .is_some_and(|v| v > 0.)
-        {
-            return Applicability::Reject("missing_scenario_input:enemy_ailment_threshold");
-        }
-        if let Some(ok) = self.check_minion_or_ailment_mod(scope, target, key, req, v0) {
-            if !ok && target == TargetSel::Minion {
-                let no_minion = !self.has_minion_target(false, false)
-                    && self.build.active_minion.is_none()
-                    && !self.build.has_squire
-                    && !self.has_native_target("Minion")
-                    && !self.has_native_target("CreatesMinion");
-                if (key == ModKey::AilmentEffect && req == TagMask::DAMAGING_AILMENT
-                    || matches!(
-                        key,
-                        ModKey::PhysDamageReduction | ModKey::GainedEnergyShield
-                    )
-                    || (key == ModKey::Flag(FlagId::GrantOnslaught) && v0 == 1.))
-                    && no_minion
-                {
-                    return Applicability::Inactive("no_active_minion");
-                }
-                if key == ModKey::ExtraProjectileChance {
-                    return Applicability::Inactive(if no_minion {
-                        "no_active_minion"
-                    } else {
-                        "no_projectile_minion"
-                    });
-                }
-            }
-            return ok.into();
-        }
-        if key == ModKey::ExtraLimit {
-            if self.extra_limit_applicable(scope, target, req, exc, roll) {
-                return Applicability::Allow;
-            }
-            if roll.fract() == 0.
-                && !scope.is_src
-                && ((matches!(req, TagMask::ORB | TagMask::ELEM)
-                    && !self.has_native_target("Limit"))
-                    || (req == TagMask::STORM && !self.has_native_target("Storm"))
-                    || (req == TagMask::MINION
-                        && !self.has_native_target("Limit")
-                        && !self.has_temp_minion_target()))
-            {
-                return Applicability::Inactive("no_matching_limit");
-            }
-            return Applicability::Reject("unexecuted_mod_key");
-        }
-        if key == ModKey::AilmentDuration && matches!(req, TagMask::CHILL | TagMask::IGNITE) {
-            if req == TagMask::IGNITE
-                && target == TargetSel::Player
-                && !scope.is_src
-                && self.buffs.iter().any(buffs::BuffInput::has_ignite_duration)
-            {
-                return Applicability::Allow;
-            }
-            if self.build.deals_no_damage
-                && self.build.chill_basis == 0.
-                && self.build.base_ignite_dps == 0.
-            {
-                return Applicability::Inactive("no_damaging_action");
-            }
-        }
-        self.check_key_applicability(scope, bound, roll).into()
-    }
-
-    fn check_key_applicability(&self, scope: PacketScope, bound: &BoundEffect, roll: f64) -> bool {
-        let EffectOp::Mod {
-            target,
-            key,
-            mode,
-            unit,
-            req,
-            exc,
-            ..
-        } = bound.op
-        else {
-            unreachable!()
-        };
-        let slot_v = |i: usize| slot_val(&bound.slot_values, i);
-        let v0 = slot_v(0);
-        let has_type = |ty| crate::resolve::has_ci(&self.build.active_skill_types, ty);
-        match key {
-            ModKey::RerollCritLoss => self.reroll_crit_loss_pct(scope, v0).is_some(),
-            ModKey::ItemChargesOnKill | ModKey::DelayedItemChargesOnKill => {
-                scope.is_src
-                    && scope.to_p
-                    && !scope.to_m
-                    && v0 > 0.
-                    && self.build.skill_level.is_some()
-                    && self.build.can_hit()
-                    && has_type("Hit")
-            }
-            ModKey::Flag(FlagId::CannotConsumeInfusion) => {
-                scope.is_src
-                    && v0 == 1.
-                    && (self
-                        .build
-                        .skill_costs
-                        .as_ref()
-                        .is_some_and(|c| c.infusion.is_some())
-                        || self.has_mod(ModKey::InfusionUse, TagMask::SPELL, None))
-            }
-            ModKey::Flag(FlagId::ChainingLightning) => scope.is_src && v0 == 1.,
-            ModKey::WildshardsPerCast | ModKey::ExtraVolleyChance(8) => {
-                self.ctx
-                    .matches(req | TagMask::PROJECTILE_NUMBER, TagMask::FIXED_PROJECTILES)
-                    && !self.build.deals_no_damage
-            }
-            ModKey::BaseProjectiles | ModKey::ExtraProjectiles if req == TagMask::NONE => {
-                self.ctx.matches(TagMask::PROJECTILE_NUMBER, TagMask::NONE)
-            }
-            ModKey::ExtraProjectiles
-                if target == TargetSel::SupportedSkill && req == TagMask::PROJECTILE =>
-            {
-                scope.is_src
-                    && v0 == 1.
-                    && !self.build.deals_no_damage
-                    && self.ctx.matches(
-                        TagMask::PROJECTILE | TagMask::PROJECTILE_NUMBER,
-                        TagMask::FIXED_PROJECTILES,
-                    )
-            }
-            ModKey::HitDamage
-                if target == TargetSel::SupportedSkill
-                    && req == (TagMask::SLAM | TagMask::FISSURE) =>
-            {
-                scope.is_src
-                    && v0 >= 0.
-                    && self.build.can_hit()
-                    && self.ctx.matches(req, exc)
-                    && self.limited
-            }
-            ModKey::MeleeRange
-                if target == TargetSel::SupportedSkill && req == TagMask::MAIN_HAND =>
-            {
-                scope.is_src
-                    && v0 > 0.
-                    && !self.build.deals_no_damage
-                    && self.build.spell_base.is_none()
-                    && self.build.attack_base.is_none()
-                    && self.ctx.matches(req, exc)
-                    && self
-                        .build
-                        .weapons
-                        .iter()
-                        .any(|w| w.slot == SlotKind::WeaponMain && w.base_range_dm > 0)
-            }
-            ModKey::ProjectileSpeed | ModKey::ProjectileSpeedFromCast if mode != AggMode::Inc => {
-                self.ctx.matches(TagMask::PROJECTILE_SPEED, TagMask::NONE)
-            }
-            ModKey::AilmentDuration if target == TargetSel::SelfItem => {
-                scope.has_weapon && !scope.is_squire_pkt
-            }
-            ModKey::AilmentDuration if req == TagMask::IGNITE || req == TagMask::CHILL => {
-                // The default physical attack alone establishes no enemy ailment window.
-                !self.build.deals_no_damage
-                    && (self
-                        .build
-                        .scenario
-                        .enemy_ailment_threshold
-                        .is_some_and(|v| v > 0.)
-                        || (self.build.base_ignite_dps > 0. && req == TagMask::IGNITE))
-            }
-            ModKey::ChargeRetention => {
-                let kinds = if scope.is_src {
-                    skill_charges(self.build, self.action)
-                } else if self.regulation {
-                    TagMask::POWER | TagMask::FRENZY | TagMask::ENDURANCE
-                } else {
-                    self.charge_types
-                };
-                kinds != TagMask::NONE && kinds.matches(req, exc)
-            }
-            ModKey::ChargeDoubleEffect => {
-                let kinds = if scope.is_src {
-                    self.main_double_charges
-                } else {
-                    self.global_double_charges
-                };
-                kinds != TagMask::NONE && kinds.matches(req, exc)
-            }
-            ModKey::Flag(FlagId::IgnoreInsufficientMana) | ModKey::ManaCostRefund
-                if target == TargetSel::SupportedSkill =>
-            {
-                self.build.skill_costs.is_some()
-            }
-            ModKey::UseThreshold if req == TagMask::MANA => v0 == 100.,
-            ModKey::UseThreshold if req == TagMask::LIFE => roll > 0.,
-            ModKey::RearmChance if scope.is_src => self.ctx.matches(req, exc) && v0 > 0.,
-            ModKey::IgniteSpreadRadius if target == TargetSel::SelfItem => {
-                !scope.is_squire_pkt && v0 == 1.
-            }
-            ModKey::MovementPenalty if target == TargetSel::SelfItem => {
-                !scope.is_squire_pkt
-                    && v0.is_finite()
-                    && v0 != 0.
-                    && v0 > -100.
-                    && self
-                        .pack
-                        .and_then(|p| p.primary_skill_set("ReadiedStancePlayer"))
-                        .is_some_and(|s| s.constant(super::ACTION_MOVEMENT) < 0.)
-            }
-            ModKey::IgniteSpreadRadius if scope.is_src => {
-                ((!self.build.deals_no_damage && self.build.can_hit())
-                    || self.build.base_ignite_dps > 0.)
-                    && v0 > 0.
-            }
-            ModKey::OnUseResourceLoss if scope.is_src => {
-                !["Persistent", "HasReservation", "Triggered"]
-                    .iter()
-                    .any(|t| has_type(t))
-                    && v0 > 0.
-            }
-            ModKey::Flag(FlagId::MinOrMaxDamage) => !scope.is_squire_pkt && roll == 1.,
-            ModKey::Flag(FlagId::LuckyDamage) if target == TargetSel::SelfItem => {
-                !scope.is_squire_pkt && roll == 1.
-            }
-            ModKey::CorruptedBloodOnHitPct if target == TargetSel::SelfItem => {
-                !scope.is_squire_pkt && is_pos_finite(roll)
-            }
-            ModKey::CorruptedBloodOnHitPct if target == TargetSel::Player => {
-                !scope.is_squire_pkt && !scope.is_src && is_pos_finite(roll)
-            }
-            ModKey::PhysicalLeech
-            | ModKey::ArmourBreakAmount
-            | ModKey::ArmourBreakFromDamage
-            | ModKey::Buildup
-            | ModKey::ImpalesOnHit
-            | ModKey::Flag(FlagId::AlwaysFreeze | FlagId::AlwaysIgnite)
-                if target == TargetSel::SelfItem =>
-            {
-                !scope.is_squire_pkt
-            }
-            ModKey::MeleeRange if target == TargetSel::SelfItem => {
-                !scope.is_squire_pkt
-                    && self
-                        .build
-                        .weapons
-                        .iter()
-                        .any(|w| w.slot == scope.slot && w.base_range_dm > 0)
-            }
-            ModKey::ManaWaveRegenPct => {
-                scope.pkt_flags & PKT_ACTIVE != 0
-                    && roll > 0.
-                    && self
-                        .build
-                        .minion
-                        .as_ref()
-                        .is_some_and(|m| m.mana_wave.is_some())
-            }
-            ModKey::AccuracyPerCritBonus => v0 > 0.,
-            ModKey::ExcessHitToCritPct | ModKey::WeaponItemAccuracyToPhysPct => {
-                !scope.is_src && is_pos_finite(roll)
-            }
-            ModKey::RevivalSpeed | ModKey::MinionReviveRecovery => {
-                self.revival.is_some() && !scope.is_src
-            }
-            ModKey::LocalWeaponRallyPct if target == TargetSel::SelfItem => {
-                !scope.is_squire_pkt && roll > 0.
-            }
-            ModKey::LocalWeaponPurifyPct if target == TargetSel::SelfItem => {
-                !scope.is_squire_pkt && roll >= 0.
-            }
-            ModKey::Flag(
-                FlagId::GrantExecutioner
-                | FlagId::DestroyOnKill
-                | FlagId::BleedEffectToBloodGround
-                | FlagId::FasterBurnAppliesToSpread,
-            ) => !scope.is_src && v0 == 1.,
-            ModKey::BuriedBladeTriggerLimit => {
-                v0 >= 1.
-                    && v0.fract() == 0.
-                    && (!scope.is_src
-                        || has_type("CreatesBuriedBlades")
-                        || has_type("BuriedBlade")
-                        || (!self.build.deals_no_damage
-                            && self.ctx.matches(
-                                TagMask::SLAM,
-                                TagMask::TOTEM | TagMask::TRIGGERED | TagMask::PROXY,
-                            )))
-            }
-            ModKey::JaggedGroundChance => {
-                is_pos_finite(roll)
-                    && (!scope.is_src
-                        || (!self.build.deals_no_damage
-                            && self.ctx.matches(TagMask::SLAM, TagMask::NONE)
-                            && !has_type("CannotCreateJaggedGround")))
-            }
-            ModKey::Flag(FlagId::DoubleAdaptationEffect) => !scope.is_src && (v0 == 0. || v0 == 1.),
-            ModKey::Adaptation(AdaptationStat::GainOnHit) => is_pos_finite(roll),
-            ModKey::Adaptation(AdaptationStat::Duration) if mode == AggMode::Base => {
-                is_pos_finite(roll)
-            }
-            ModKey::NamedBuffDuration(crate::rules::NamedBuff::OverflowingChalice) => {
-                scope.is_src
-                    && is_pos_finite(roll)
-                    && self.build.skill_cooldown_ms.is_some_and(is_pos_finite)
-                    && !has_type("Triggered")
-                    && !has_type("UsedByProxy")
-                    && self.build.trigger_group.is_none()
-            }
-            ModKey::PoisonReapplyChance => !scope.is_src && is_pos_finite(roll),
-            ModKey::StackInterval(ScenarioVar::DefilerStacks) => !scope.is_src && v0 == 1.,
-            ModKey::StackLimit(ScenarioVar::DefilerStacks) => !scope.is_src,
-            ModKey::StackGain(ScenarioVar::DefilerStacks)
-            | ModKey::StackLoss(ScenarioVar::DefilerStacks) => !scope.is_src && is_pos_finite(roll),
-            ModKey::Flag(FlagId::BoneSpellConsumesDefiler) => {
-                !scope.is_src && (roll == 0. || roll == 1.)
-            }
-            ModKey::NamedBuffDuration(_)
-            | ModKey::StackGain(_)
-            | ModKey::StackLoss(_)
-            | ModKey::StackInterval(ScenarioVar::ValourStacks)
-            | ModKey::GloryConsumedAttackPct
-            | ModKey::RedbladePowerThreshold
-            | ModKey::WarcryCorpseExplodePct
-            | ModKey::OverkillSplashPct
-            | ModKey::MaimAfterUnpinSeconds
-            | ModKey::FreeSelfSpellInterval => is_pos_finite(roll),
-            ModKey::ExplodeOnKill(_)
-                if target == TargetSel::Minion || (scope.to_m && !scope.to_p) =>
-            {
-                self.has_minion_target(true, scope.is_src) && roll > 0.
-            }
-            ModKey::ExplodeOnKill(_) => roll > 0.,
-            ModKey::KnockbackLimit => {
-                scope.is_src
-                    && v0 > 0.
-                    && self.build.can_hit()
-                    && (self.has_mod(
-                        ModKey::KnockbackDistance,
-                        TagMask::NONE,
-                        Some(&bound.instance_id),
-                    ) || self.has_mod(
-                        ModKey::OnHitChance,
-                        TagMask::KNOCKBACK,
-                        Some(&bound.instance_id),
-                    ))
-            }
-            ModKey::CrossbowAmmoConserveChance if scope.is_src => self
-                .ctx
-                .matches(TagMask::ATTACK | TagMask::CROSSBOW, TagMask::GRENADE),
-            ModKey::LightningArrowTargets => {
-                scope.pkt_flags & PKT_ACTIVE != 0
-                    && v0 > 0.
-                    && v0.fract() == 0.
-                    && self.ctx.matches(req, exc)
-            }
-            ModKey::ObjectHitLimit => {
-                // Spectral bells have their own durability, but the equipment
-                // modifier explicitly applies to Tempest Bells only.
-                roll.fract() == 0.
-                    && ((scope.pkt_flags & PKT_ACTIVE != 0 && roll > 0.)
-                        || (!scope.is_src
-                            && target == TargetSel::Player
-                            && has_type("IsTempestBell")))
-            }
-            ModKey::CorpseRetention => {
-                matches!(self.action, Some(Action::Cores(_) | Action::Ritual(_)))
-            }
-            ModKey::Flag(
-                FlagId::LoseRageAtMaximum
-                | FlagId::WarcryInflictsBlind
-                | FlagId::ChillingGroundOnFreeze
-                | FlagId::NoInherentRageLoss
-                | FlagId::CrossFlaskRecovery
-                | FlagId::BlindedEnemiesNoDamagingAilments
-                | FlagId::LightRadiusToIgniteMagnitude,
-            ) => !scope.is_src && v0 == 1.,
-            ModKey::Flag(FlagId::LightRadiusToAreaOfEffect) => {
-                scope.is_src
-                    && v0 == 1.
-                    && has_type("Area")
-                    && self
-                        .build
-                        .skill_level
-                        .as_ref()
-                        .is_some_and(|(id, _)| id == "RadiancePlayer")
-            }
-            ModKey::ImmobiliseThreshold => !scope.is_src && roll > 0. && roll <= 100.,
-            ModKey::FreeCharmChance => !scope.is_src && is_pos_finite(roll),
-            ModKey::MinionDeathManaRecoupPct => {
-                scope.is_src
-                    && is_pos_finite(roll)
-                    && has_type("Persistent")
-                    && has_type("CreatesMinion")
-                    && self.active_skill_revives()
-            }
-            ModKey::Charge(crate::rules::Charge::RandomOnMaxRage) => !scope.is_src && v0 > 0.,
-            ModKey::RageRetention => self.has_mod(
-                ModKey::UseThreshold,
-                TagMask::RAGE,
-                scope.is_src.then_some(&bound.instance_id),
-            ),
-            ModKey::AncestralInterval
-            | ModKey::AncestralUses
-            | ModKey::BoostsOnParry
-            | ModKey::ParryBoostCooldown
-            | ModKey::ParryBoostDuration => scope.is_src && self.ctx.matches(req, exc),
-            ModKey::WallLength | ModKey::Flag(FlagId::WallOnFissure) => {
-                matches!(self.action, Some(Action::Wall(_))) && self.ctx.matches(req, exc)
-            }
-            ModKey::DecayConsumption | ModKey::DecayBonusDps => {
-                scope.is_src
-                    && self.has_mod(
-                        ModKey::Damage,
-                        TagMask::DOT | TagMask::CHAOS,
-                        Some(&bound.instance_id),
-                    )
-            }
-            ModKey::Damage if unit == crate::UnitKind::PerMinute => {
-                scope.pkt_flags & PKT_ACTIVE != 0 && roll >= 0.
-            }
-            ModKey::Damage | ModKey::ExposureDuration if scope.is_src && req == TagMask::WARCRY => {
-                self.build.can_hit() && self.ctx.matches(req, exc)
-            }
-            ModKey::BaseFissures | ModKey::ExtraFissures if scope.is_src => {
-                self.ctx.matches(req, exc)
-            }
-            _ => skill_mod_applicable(
-                self.build,
-                self.ctx,
-                target,
-                key,
-                scope.is_src,
-                roll,
-                slot_v,
-            )
-            .unwrap_or(true),
-        }
-    }
-
-    fn local_strike_boost_applicable(
-        &self,
-        scope: PacketScope,
-        bound: &BoundEffect,
-        key: ModKey,
-        v0: f64,
-    ) -> Applicability {
-        if scope.is_squire_pkt || !is_pos_finite(v0) {
-            return Applicability::Reject("unexecuted_mod_key");
-        }
-        let has_type = |ty| crate::resolve::has_ci(&self.build.active_skill_types, ty);
-        let strike_eligible = self.build.spell_base.is_none()
-            && self.build.attack_base.is_none()
-            && self
-                .ctx
-                .matches(TagMask::STRIKE, TagMask::TOTEM | TagMask::TRIGGERED)
-            && !has_type("UsedByProxy")
-            && (key != ModKey::AncestralInterval || !has_type("CannotSpiritStrike"));
-        if !strike_eligible {
-            // Neither local strike timer grants a boost to an unrelated skill.
-            return Applicability::Allow;
-        }
-        // The one shared timer cannot represent alternating hands or independent boosts.
-        (self.build.weapons.len() == 1
-            && self.build.weapons[0].slot == scope.slot
-            && !self.effects.iter().any(|(_, _, _, e)| {
-                e.instance_id != bound.instance_id
-                    && matches!(e.op, EffectOp::Mod { key: k, .. } if k == key)
-            }))
-        .into()
-    }
-
-    // An unresolved native source still needs a diagnostic, even if its actor is absent.
-    fn has_native_target(&self, kind: &str) -> bool {
-        crate::resolve::has_ci(&self.build.active_skill_types, kind)
-            || self.build.active_buffs.iter().any(|(id, _)| {
-                self.pack
-                    .and_then(|p| p.primary_skill_set(id))
-                    .is_none_or(|s| crate::resolve::has_ci(&s.skill_types, kind))
-            })
-    }
-
     fn reroll_crit_loss_pct(&self, scope: PacketScope, v0: f64) -> Option<f64> {
         if (1.0..=100.0).contains(&-v0) {
             return Some(-v0);
@@ -1326,54 +438,9 @@ impl<'a> ActorBuildCtx<'a> {
 
     fn active_skill_revives(&self) -> bool {
         self.build
-            .skill_level
-            .as_ref()
-            .and_then(|(id, _)| self.pack?.primary_skill_set(id))
+            .selected_skill_id()
+            .and_then(|id| self.pack?.primary_skill_set(id))
             .is_some_and(|s| crate::resolve::has_ci(&s.implicit_stats, "is_resummoning_minion"))
-    }
-
-    fn active_skill_is_temp_minion(&self) -> bool {
-        crate::resolve::has_ci(&self.build.active_skill_types, "CreatesMinion")
-            && !crate::resolve::has_ci(&self.build.active_skill_types, "Offering")
-            && !self.active_skill_revives()
-    }
-
-    fn has_temp_minion_target(&self) -> bool {
-        self.active_skill_is_temp_minion()
-            || self.build.active_buffs.iter().any(|(id, _)| {
-                self.pack
-                    .and_then(|p| p.primary_skill_set(id))
-                    .is_none_or(is_temp_minion_set)
-            })
-    }
-
-    fn extra_limit_applicable(
-        &self,
-        scope: PacketScope,
-        target: TargetSel,
-        req: TagMask,
-        exc: TagMask,
-        roll: f64,
-    ) -> bool {
-        if roll.fract() != 0. {
-            return false;
-        }
-        if req == TagMask::MINION {
-            return self.action_limit == Some(req)
-                || (self.limited
-                    && self.skill_tags.matches(req, exc)
-                    && self.active_skill_is_temp_minion())
-                || (!scope.is_src
-                    && target == TargetSel::Player
-                    && self
-                        .buffs
-                        .iter()
-                        .any(|b| b.accepts_limit(req, exc) && b.is_temp_minion));
-        }
-        (self.limited && self.skill_tags.matches(req, exc))
-            || (!scope.is_src
-                && target == TargetSel::Player
-                && self.buffs.iter().any(|b| b.accepts_limit(req, exc)))
     }
 
     fn target_executes_mod(
@@ -1386,9 +453,8 @@ impl<'a> ActorBuildCtx<'a> {
     ) -> bool {
         if key == ModKey::DamageMax
             && (target == TargetSel::Minion || scope.to_m)
-            && !self.build.minion.as_ref().is_some_and(|m| {
+            && !self.minion_target(scope.is_src).is_some_and(|m| {
                 !m.deals_no_damage
-                    && (!scope.is_src || !m.is_secondary)
                     && (m.native_damage_range.is_some()
                         || m.is_squire && !self.build.squire_weapons.is_empty())
             })
@@ -1568,37 +634,36 @@ impl ActorRouter {
         else {
             unreachable!()
         };
-        match acx.check_mod_applicability(
+        let applicability = acx.check_mod_applicability(
             scope,
             bound,
             roll,
             &mut self.archon,
             &mut self.tactician_buff,
-        ) {
-            Applicability::Allow => {}
+        );
+        let executes = || acx.target_executes_mod(scope, *target, *key, *mode, *req);
+        match applicability {
+            Applicability::Allow if executes() => {}
             Applicability::Skip => return,
-            Applicability::Inactive(reason) => {
+            Applicability::Inactive(reason)
                 if scope.pkt_flags & super::PKT_GLOBAL_ROLL != 0
                     && matches!(
                         target,
                         TargetSel::Player | TargetSel::Shade | TargetSel::Minion
                     )
-                    && acx.target_executes_mod(scope, *target, *key, *mode, *req)
-                {
-                    self.gate.deactivate(bound, reason);
-                } else {
-                    self.reject(bound, group, "unexecuted_mod_key");
-                }
+                    && executes() =>
+            {
+                self.gate.deactivate(bound, reason);
+                return;
+            }
+            Applicability::Allow | Applicability::Inactive(_) => {
+                self.reject(bound, group, "unexecuted_mod_key");
                 return;
             }
             Applicability::Reject(reason) => {
                 self.reject(bound, group, reason);
                 return;
             }
-        }
-        if !acx.target_executes_mod(scope, *target, *key, *mode, *req) {
-            self.reject(bound, group, "unexecuted_mod_key");
-            return;
         }
         if !base_plus_per_var_ready(expr, acx.init_snap) {
             return;
@@ -1695,6 +760,28 @@ impl ActorRouter {
         }
     }
 
+    // A supported player hit still applies when an additional minion target is unmodeled.
+    fn route_player_hit(
+        &mut self,
+        acx: &ActorBuildCtx<'_>,
+        scope: PacketScope,
+        group: usize,
+        bound: &BoundEffect,
+        target: TargetSel,
+        req: TagMask,
+    ) -> bool {
+        let ok = scope.to_p
+            && (target == TargetSel::BuffOwner
+                || (matches!(target, TargetSel::Player | TargetSel::SupportedSkill)
+                    && !(acx.build.deals_no_damage
+                        && (scope.is_src || target == TargetSel::SupportedSkill))))
+            && !req.intersects(TagMask::UNMODELED_TAGS);
+        if scope.to_m || !ok {
+            self.reject(bound, group, "unexecuted_mod_key");
+        }
+        ok
+    }
+
     fn route_damage_range(
         &mut self,
         acx: &ActorBuildCtx<'_>,
@@ -1745,11 +832,7 @@ impl ActorRouter {
             self.mods.add_range(actor, &bound.op, lo, hi, scope.is_src);
             return;
         }
-        let ok = acx.hit_player_ok(scope, *target, *req);
-        if scope.to_m || !ok {
-            self.reject(bound, group, "unexecuted_mod_key");
-        }
-        if ok {
+        if self.route_player_hit(acx, scope, group, bound, *target, *req) {
             let skill_only = *target != TargetSel::BuffOwner
                 && (scope.is_src || *target == TargetSel::SupportedSkill);
             self.mods
@@ -1771,7 +854,7 @@ impl ActorRouter {
         else {
             unreachable!()
         };
-        let no_unmodeled = (*req & TagMask::UNMODELED_TAGS) == TagMask::NONE;
+        let no_unmodeled = !req.intersects(TagMask::UNMODELED_TAGS);
         let actor = match target {
             TargetSel::Minion | TargetSel::AlliesInPresence if no_unmodeled => *target,
             TargetSel::Enemy if scope.to_p && !scope.to_m && *req == TagMask::NONE => {
@@ -1784,10 +867,8 @@ impl ActorRouter {
                     && tags.is_empty()
                     && no_unmodeled
                     && acx
-                        .build
-                        .minion
-                        .as_ref()
-                        .is_some_and(|m| !m.deals_no_damage && !m.is_secondary) =>
+                        .minion_target(scope.is_src)
+                        .is_some_and(|m| !m.deals_no_damage) =>
             {
                 // Only a native target match proves which actors own the hit.
                 self.mods
@@ -1798,11 +879,7 @@ impl ActorRouter {
                 TargetSel::Player
             }
             _ => {
-                let ok = acx.hit_player_ok(scope, *target, *req);
-                if scope.to_m || !ok {
-                    self.reject(bound, group, "unexecuted_mod_key");
-                }
-                if !ok {
+                if !self.route_player_hit(acx, scope, group, bound, *target, *req) {
                     return;
                 }
                 TargetSel::Player
@@ -1979,30 +1056,21 @@ fn inject_shapeshift_form_bonuses(build: &BuildSpec, snap: &StatSnapshot, mods: 
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn stage2_actor_inputs(
-    build: &BuildSpec,
+    pctx: PipelineCtx<'_>,
     resolved: &mut ResolvedBuild,
     registry: &crate::BindingRegistry,
-    pack: Option<&crate::GamePack>,
     flasks: &[super::flasks::Equipped<'_>],
-    ctx: TagMask,
     init_snap: &StatSnapshot,
-    buffs: &[buffs::BuffInput],
-    aura_eff: f64,
-    tactician_totem_buff: Option<&str>,
+    skills: &crate::resolve::SkillInputs,
 ) -> ActorInputs {
+    let PipelineCtx {
+        build, pack, ctx, ..
+    } = pctx;
+    let buffs = &skills.buffs;
     let mut router = ActorRouter::new(build, pack, std::mem::take(&mut resolved.coverage_gate));
     {
-        let acx = ActorBuildCtx::new(
-            build,
-            resolved,
-            pack,
-            ctx,
-            init_snap,
-            buffs,
-            tactician_totem_buff,
-        );
+        let acx = ActorBuildCtx::new(pctx, resolved, init_snap, skills);
         for &(raw_slot, pkt_flags, group, ref bound) in &resolved.effects {
             router.process_effect(&acx, raw_slot, pkt_flags, group, bound);
         }
@@ -2020,15 +1088,18 @@ pub(super) fn stage2_actor_inputs(
     if let Some((_, grants)) = archon_grants {
         inject_archon_grants(&mut router.mods, grants);
     }
-    router.inject_tactician_aura(aura_eff, pack, registry, &mut resolved.buff_conds);
+    router.inject_tactician_aura(skills.aura_eff, pack, registry, &mut resolved.buff_conds);
     let has_charm_buff =
         router.inject_charm_buffs(build, pack, registry, flasks, init_snap, resolved);
     resolved.coverage_gate = router.gate;
+    let has_puppet_consumer = build.minion.is_some()
+        || buffs.iter().any(|b| b.pack.is_some())
+        || ctx.contains(TagMask::COMMAND);
     buffs::inject_actor_buffs(
         &mut router.mods,
         init_snap,
         buffs,
-        has_puppet_consumer(build, buffs, ctx),
+        has_puppet_consumer,
         &mut resolved.coverage_gate,
     );
     inject_shapeshift_form_bonuses(build, init_snap, &mut router.mods);
@@ -2047,130 +1118,18 @@ pub(super) fn stage2_actor_inputs(
         settled_squire_weapons,
         archon_duration,
         has_charm_buff,
+        has_puppet_consumer,
         mods: router.mods,
-    }
-}
-
-/// Checks skill-type and parameter eligibility for skill-scoped modifiers.
-/// Returns `None` for keys whose applicability is decided elsewhere.
-fn skill_mod_applicable(
-    build: &BuildSpec,
-    ctx: TagMask,
-    target: TargetSel,
-    key: ModKey,
-    is_src: bool,
-    roll: f64,
-    slot_v: impl Fn(usize) -> f64,
-) -> Option<bool> {
-    let has_type = |ty| crate::resolve::has_ci(&build.active_skill_types, ty);
-    let ok = match key {
-        ModKey::DefaultStanceAttackTime => {
-            is_src && ctx.matches(TagMask::BEAR, TagMask::NONE) && slot_v(0) >= 0.
-        }
-        ModKey::SandDiskFinalArea => is_src && build.is_sand_disk,
-        ModKey::SandDiskArmourBreak => {
-            is_src && roll > 0. && (build.is_sand_disk || has_type("CreatesSandDisk"))
-        }
-        ModKey::StealthDarknessGain => is_src && roll > 0. && has_type("GrantsStealth"),
-        ModKey::BuriedBladeLimit if target == TargetSel::SupportedSkill => {
-            is_src && has_type("CreatesBuriedBlades")
-        }
-        ModKey::BuriedBladeFontRadius => {
-            is_src && (has_type("CreatesBuriedBlades") || has_type("BuriedBlade")) && roll > 0.
-        }
-        ModKey::SpellCascadesPerSide | ModKey::CascadeSideArea => {
-            is_src && ctx.matches(TagMask::SPELL | TagMask::CASCADABLE, TagMask::NONE)
-        }
-        ModKey::VampiricBoostInterval | ModKey::Flag(FlagId::VampiricBoost) => {
-            is_src && ctx.matches(TagMask::STRIKE, TagMask::NONE)
-        }
-        ModKey::SharpenedBladesDuration
-        | ModKey::StackLimit(ScenarioVar::SharpenedBladesStacks) => {
-            is_src && ctx.matches(TagMask::MELEE, TagMask::NONE) && slot_v(1) > 0. && slot_v(2) > 0.
-        }
-        ModKey::ElementalGroundGainPct => {
-            is_src && has_type("InteractsWithElementalGround") && roll > 0.
-        }
-        ModKey::FrenzyOnParryConsume => is_src && build.can_hit() && slot_v(0) > 0.,
-        ModKey::Flag(FlagId::ProjectileNova) => {
-            ctx.matches(TagMask::PROJECTILE, TagMask::NONE) && slot_v(0) == 1.
-        }
-        ModKey::Flag(FlagId::SimultaneousWhenAmbushing) => is_src && roll == 1.,
-        ModKey::Flag(
-            FlagId::CannotApplyParried
-            | FlagId::SkillCannotBeStunned
-            | FlagId::CannotGainRageDuringUse,
-        ) => is_src && slot_v(0) == 1.,
-        ModKey::Flag(FlagId::IgnoresProximityShield) => {
-            is_src && build.can_hit() && slot_v(0) == 1.
-        }
-        ModKey::Flag(FlagId::SandsOfTime) => {
-            slot_v(0) == 1.
-                && slot_v(1) == 1.
-                && build
-                    .scenario
-                    .vars
-                    .get(&ScenarioVar::SecondsSinceSandsOfTime)
-                    .is_some_and(|t| t.is_finite() && *t >= 0.)
-        }
-        ModKey::Flag(FlagId::InfiniteInfusionPickupRange) => {
-            is_src && has_type("GeneratesInfusion") && slot_v(0) == 1.
-        }
-        _ => return None,
-    };
-    Some(ok)
-}
-
-fn skill_support_mod_applicable(
-    key: ModKey,
-    ctx: TagMask,
-    build: &BuildSpec,
-    pack: Option<&crate::GamePack>,
-    is_src: bool,
-    v0: f64,
-) -> Option<bool> {
-    match key {
-        ModKey::CriticalWeaknessOnHit => Some(build.can_hit() && v0 > 0.),
-        ModKey::CursePacifyPct | ModKey::CursePacifyImmunity => Some(
-            is_src
-                && v0 > 0.
-                && ctx.matches(TagMask::CURSE, TagMask::AURA)
-                && !is_aura_skill(build, pack),
-        ),
-        ModKey::HexTransferTargets => {
-            Some(is_src && v0 > 0. && ctx.matches(TagMask::CURSE, TagMask::NONE))
-        }
-        ModKey::StormBaseSpeed => {
-            Some(is_src && v0 > 0. && ctx.matches(TagMask::STORM, TagMask::NONE))
-        }
-        ModKey::StormSpeed => Some(is_src && ctx.matches(TagMask::STORM, TagMask::NONE)),
-        ModKey::Flag(FlagId::StormSpawnsAtCaster | FlagId::StormTargetsLocation) => {
-            Some(is_src && v0 == 1. && ctx.matches(TagMask::STORM, TagMask::NONE))
-        }
-        ModKey::Flag(FlagId::NovaTargetsLocation) => {
-            Some(is_src && v0 == 1. && ctx.matches(TagMask::NOVA, TagMask::NONE))
-        }
-        ModKey::CorpseConsumeRadius | ModKey::MaxCorpsesPerUse => Some(
-            is_src
-                && v0 > 0.
-                && !["Aura", "UsedByProxy", "Persistent", "Triggered"]
-                    .iter()
-                    .any(|t| crate::resolve::has_ci(&build.active_skill_types, t)),
-        ),
-        _ => None,
     }
 }
 
 pub(super) fn is_aura_skill(build: &BuildSpec, pack: Option<&crate::GamePack>) -> bool {
     crate::resolve::has_ci(&build.active_skill_types, "Aura")
-        || build.skill_tags.matches(TagMask::AURA, TagMask::NONE)
+        || build.skill_tags.contains(TagMask::AURA)
+        || build.has_main_meta_link()
         || build
-            .skill_level
-            .as_ref()
-            .is_some_and(|(id, _)| build.meta_links.contains_key(id))
-        || pack
-            .zip(build.skill_level.as_ref())
-            .and_then(|(p, (id, _))| p.primary_skill_set(id))
+            .selected_skill_id()
+            .and_then(|id| pack?.primary_skill_set(id))
             .is_some_and(|s| s.implicit_stats.iter().any(|i| i == "curse_apply_as_aura"))
 }
 
@@ -2186,16 +1145,6 @@ fn is_buff_owned_surge(
         && key == ModKey::Flag(FlagId::GrantArcaneSurge)
         && req == TagMask::MANA
         && buffs.iter().any(|b| b.local.arcane_surge_ms.is_some())
-}
-
-pub(crate) fn has_puppet_consumer(
-    build: &BuildSpec,
-    buffs: &[buffs::BuffInput],
-    ctx: TagMask,
-) -> bool {
-    build.minion.is_some()
-        || buffs.iter().any(|b| b.pack.is_some())
-        || ctx.matches(TagMask::COMMAND, TagMask::NONE)
 }
 
 pub(crate) fn weapon_context(build: &BuildSpec, weapon_slot: SlotKind) -> TagMask {

@@ -200,6 +200,32 @@ impl ModView<'_> {
         }
     }
 
+    /// Full armour break can come from the hit, a skill event or a settled ailment.
+    pub(super) fn armour_break_charges(self, ctx: T, skill_use: &mut BTreeMap<String, f64>) {
+        let break_power =
+            self.base(K::Charge(Q::EndurancePerPowerOnFullArmourBreak), T::NONE) / 100.;
+        let has_armour_break = || {
+            [
+                "armour_break_on_hit",
+                "main_hand_armour_break_on_hit",
+                "off_hand_armour_break_on_hit",
+                "armour_break_on_heavy_stun_pct",
+                "sand_disk_armour_break",
+                "poison_armour_break_per_second",
+            ]
+            .iter()
+            .any(|k| skill_use.get(*k).is_some_and(|&v| v > 0.))
+        };
+        if break_power > 0. && !self.flag(F::CannotBreakArmour, ctx) && has_armour_break() {
+            self.grant_charges(
+                T::ENDURANCE,
+                break_power,
+                "per_power_on_full_armour_break",
+                |k, v| *skill_use.entry(k.into()).or_default() += v,
+            );
+        }
+    }
+
     pub(super) fn charge_events(self, ctx: T, can_hit: bool, row: &mut BTreeMap<String, f64>) {
         let ally = self.snap.has_cond(C::HasAllyInPresence);
         let conduit = self.flag(F::Conduit, T::NONE);

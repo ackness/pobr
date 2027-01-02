@@ -1,5 +1,7 @@
 //! Character-level named buffs, Gladiator stances, and stack counters.
-use crate::calc::mod_store::ModEntry;
+mod stacks;
+
+use crate::calc::{ModStore, ModView, mod_store::ModEntry};
 use crate::resolve::UnsupLog;
 use crate::rules::{
     AdaptationStat as A, AggMode as M, ConditionKey as C, CoverageGate, FlagId as F, ModKey as K,
@@ -8,11 +10,12 @@ use crate::rules::{
 
 type Grant = (TS, K, M, T, f64);
 
-const GLADIATOR_STANCES: &[(NB, C, &[Grant])] = &[
+const GLADIATOR_STANCES: [(NB, C, &str, &[Grant]); 3] = [
     // `T[676] BloodthirstyGladiator`: 10% faster bleed, 30% inc armour.
     (
         NB::BloodthirstyGladiator,
         C::BloodthirstyGladiator,
+        "bloodthirsty_gladiator_duration_seconds",
         &[
             (TS::Player, K::AilmentFaster, M::Inc, T::BLEED, 10.),
             (TS::Player, K::Armour, M::Inc, T::NONE, 30.),
@@ -22,6 +25,7 @@ const GLADIATOR_STANCES: &[(NB, C, &[Grant])] = &[
     (
         NB::SkilledGladiator,
         C::SkilledGladiator,
+        "skilled_gladiator_duration_seconds",
         &[
             (TS::Player, K::Speed, M::Inc, T::NONE, 10.),
             (TS::Player, K::Evasion, M::Inc, T::NONE, 30.),
@@ -31,6 +35,7 @@ const GLADIATOR_STANCES: &[(NB, C, &[Grant])] = &[
     (
         NB::GladiatorsProwess,
         C::GladiatorsProwess,
+        "gladiators_prowess_duration_seconds",
         &[
             (TS::Player, K::Speed, M::Inc, T::NONE, 15.),
             (TS::Player, K::AilmentFaster, M::Inc, T::BLEED, 15.),
@@ -56,7 +61,23 @@ const PUPPET_MASTER_GRANTS: &[Grant] = &[
     (TS::Minion, K::Speed, M::Inc, T::MINION, 3.),
 ];
 
-fn push_all(mods: &mut super::ModStore, grants: &[Grant], tags: &[Tag]) {
+impl ModStore {
+    fn grant_player(&mut self, key: K, mode: M, req: T, value: f64, tags: &[Tag]) {
+        push_all(self, &[(TS::Player, key, mode, req, value)], tags);
+    }
+}
+
+impl ModView<'_> {
+    fn stack_gain(self, var: V) -> f64 {
+        self.base(K::StackGain(var), T::NONE)
+    }
+
+    fn stack_limit(self, var: V, base: f64) -> f64 {
+        self.eval(K::StackLimit(var), T::NONE, base).floor().max(0.)
+    }
+}
+
+fn push_all(mods: &mut ModStore, grants: &[Grant], tags: &[Tag]) {
     for &(target, key, mode, req, val) in grants {
         mods.add(
             target,
@@ -89,16 +110,14 @@ struct AdaptationState {
     effect_mult: f64,
     per_matching: f64,
     duration_s: Option<f64>,
-    damage_per_fire: f64,
-    speed_per_cold: f64,
-    crit_per_lightning: f64,
+    bonuses: [f64; 3],
     counts: [f64; 3],
     invalid_vars: [bool; 3],
     invalid_total: bool,
 }
 
 impl AdaptationState {
-    fn read(mods: &super::ModStore, snap: &super::StatSnapshot) -> Self {
+    fn read(mods: &ModStore, snap: &super::StatSnapshot) -> Self {
         let p = mods.view(TS::Player, snap);
         let has_source = p.base(K::Adaptation(A::GainOnHit), T::NONE) > 0.;
         // Default Adaptation cap is 3 (`KeywordPopups`); `base_max_adaptations` overrides the base
@@ -136,15 +155,18 @@ impl AdaptationState {
         let any_invalid_var = invalid_vars.iter().any(|&bad| bad);
         let invalid_total = !any_invalid_var && total > 0. && (!has_source || total > max_stacks);
 
+        let [fire, cold, lightning] = counts;
         Self {
             has_source,
             max_stacks,
             effect_mult,
             per_matching,
             duration_s,
-            damage_per_fire: p.base(K::Adaptation(A::DamagePerFire), T::NONE),
-            speed_per_cold: p.base(K::Adaptation(A::SpeedPerCold), T::NONE),
-            crit_per_lightning: p.base(K::Adaptation(A::CritPerLightning), T::NONE),
+            bonuses: [
+                p.base(K::Adaptation(A::DamagePerFire), T::NONE) * fire,
+                p.base(K::Adaptation(A::SpeedPerCold), T::NONE) * cold,
+                p.base(K::Adaptation(A::CritPerLightning), T::NONE) * lightning,
+            ],
             counts,
             invalid_vars,
             invalid_total,
@@ -156,11 +178,7 @@ impl AdaptationState {
     }
 }
 
-fn inject_adaptation(
-    mods: &mut super::ModStore,
-    snap: &super::StatSnapshot,
-    gate: &mut CoverageGate,
-) {
+fn inject_adaptation(mods: &mut ModStore, snap: &super::StatSnapshot, gate: &mut CoverageGate) {
     let state = AdaptationState::read(mods, snap);
     for (bad, &(_, _, key)) in state.invalid_vars.into_iter().zip(&ADAPTATION_SLOTS) {
         if bad {
@@ -183,68 +201,27 @@ fn inject_adaptation(
             }
             // Clamp at -100% so excessive stacks never invert `DamageTaken` into a negative factor.
             let pct = (state.per_matching * state.effect_mult * count).max(-100.);
-            push_all(
-                mods,
-                &[(TS::Player, K::DamageTaken, M::More, elem, pct)],
-                &[],
-            );
+            mods.grant_player(K::DamageTaken, M::More, elem, pct, &[]);
         }
     }
 
     let [fire, cold, lightning] = state.counts;
-    if fire > 0. && state.damage_per_fire != 0. {
-        push_all(
-            mods,
-            &[(
-                TS::Player,
-                K::Damage,
-                M::Inc,
-                T::NONE,
-                state.damage_per_fire * fire,
-            )],
-            &[],
-        );
+    let [damage, speed, crit] = state.bonuses;
+    if damage != 0. && fire > 0. {
+        mods.grant_player(K::Damage, M::Inc, T::NONE, damage, &[]);
     }
-    if cold > 0. && state.speed_per_cold != 0. {
-        let speed = state.speed_per_cold * cold;
-        push_all(
-            mods,
-            &[
-                (TS::Player, K::Speed, M::Inc, T::ATTACK, speed),
-                (TS::Player, K::Speed, M::Inc, T::SPELL, speed),
-            ],
-            &[],
-        );
+    if speed != 0. && cold > 0. {
+        for tag in [T::ATTACK, T::SPELL] {
+            mods.grant_player(K::Speed, M::Inc, tag, speed, &[]);
+        }
     }
-    if lightning > 0. && state.crit_per_lightning != 0. {
-        push_all(
-            mods,
-            &[(
-                TS::Player,
-                K::CritChance,
-                M::Inc,
-                T::NONE,
-                state.crit_per_lightning * lightning,
-            )],
-            &[],
-        );
+    if crit != 0. && lightning > 0. {
+        mods.grant_player(K::CritChance, M::Inc, T::NONE, crit, &[]);
     }
-}
-
-fn has_overflowing_chalice(
-    mods: &super::ModStore,
-    snap: &super::StatSnapshot,
-    buffs: &[super::BuffInput],
-    skill_tags: T,
-    main_cooldown_ms: Option<f64>,
-) -> bool {
-    let p = mods.view(TS::Player, snap);
-    p.has_active_overflowing_chalice(skill_tags, main_cooldown_ms)
-        || buffs.iter().any(|b| b.has_active_overflowing_chalice(p))
 }
 
 pub(in crate::calc) fn inject_actor_buffs(
-    mods: &mut super::ModStore,
+    mods: &mut ModStore,
     snap: &super::StatSnapshot,
     buffs: &[super::BuffInput],
     has_puppet_consumer: bool,
@@ -252,18 +229,16 @@ pub(in crate::calc) fn inject_actor_buffs(
 ) {
     if mods.contains(K::Flag(F::GrantExecutioner)) {
         // `T[668] Executioner`: +100% cull threshold and +100% hit damage vs low-life enemies.
-        push_all(
-            mods,
-            &[(TS::Player, K::CullThreshold, M::Inc, T::NONE, 100.)],
-            &[],
-        );
-        push_all(
-            mods,
-            &[(TS::Player, K::HitDamage, M::Inc, T::NONE, 100.)],
+        mods.grant_player(K::CullThreshold, M::Inc, T::NONE, 100., &[]);
+        mods.grant_player(
+            K::HitDamage,
+            M::Inc,
+            T::NONE,
+            100.,
             &[C::EnemyLowLife.into()],
         );
     }
-    for &(buff, cond, grants) in GLADIATOR_STANCES {
+    for (buff, cond, _, grants) in GLADIATOR_STANCES {
         if mods.contains(K::NamedBuffDuration(buff)) {
             push_all(mods, grants, &[cond.into()]);
         }
@@ -272,15 +247,11 @@ pub(in crate::calc) fn inject_actor_buffs(
         && mods.contains(K::RedbladePowerThreshold)
     {
         // `BD[3433] redblade_ferocity`: `shield_skills_always_crit`.
-        push_all(
-            mods,
-            &[(
-                TS::Player,
-                K::Flag(F::AlwaysCrit),
-                M::Flag,
-                T::SHIELD_SKILL,
-                1.,
-            )],
+        mods.grant_player(
+            K::Flag(F::AlwaysCrit),
+            M::Flag,
+            T::SHIELD_SKILL,
+            1.,
             &[C::RedbladeFerocity.into()],
         );
     }
@@ -310,18 +281,22 @@ pub(in crate::calc) fn inject_actor_buffs(
         );
     }
     inject_persistent_buffs(mods, buffs, snap);
+    inject_stack_buffs(mods, snap, has_puppet_consumer);
+    inject_adaptation(mods, snap, gate);
+}
 
+fn inject_stack_buffs(mods: &mut ModStore, snap: &super::StatSnapshot, has_puppet_consumer: bool) {
     let (has_valour, has_dance, has_fear, glory_rate, has_puppet, has_defiler) = {
         let p = mods.view(TS::Player, snap);
         (
-            p.base(K::StackGain(V::ValourStacks), T::NONE) > 0.
+            p.stack_gain(V::ValourStacks) > 0.
                 || p.base(K::StackInterval(V::ValourStacks), T::NONE) > 0.,
-            p.base(K::StackGain(V::DaressosDanceStacks), T::NONE) > 0.,
-            p.base(K::StackGain(V::FearIncarnateStacks), T::NONE) > 0.,
+            p.stack_gain(V::DaressosDanceStacks) > 0.,
+            p.stack_gain(V::FearIncarnateStacks) > 0.,
             p.base(K::GloryConsumedAttackPct, T::ATTACK).max(0.),
-            has_puppet_consumer && p.base(K::StackGain(V::PuppetMasterStacks), T::NONE) > 0.,
+            has_puppet_consumer && p.stack_gain(V::PuppetMasterStacks) > 0.,
             p.base(K::StackInterval(V::DefilerStacks), T::NONE) > 0.
-                || p.base(K::StackGain(V::DefilerStacks), T::NONE) > 0.,
+                || p.stack_gain(V::DefilerStacks) > 0.,
         )
     };
     if has_valour {
@@ -337,9 +312,11 @@ pub(in crate::calc) fn inject_actor_buffs(
     }
     if has_dance {
         // `T[672] DaressosDance`: +10% of Evasion as Deflection Rating and +2% Skill Speed per stack.
-        push_all(
-            mods,
-            &[(TS::Player, K::DeflectionRating, M::Base, T::NONE, 10.)],
+        mods.grant_player(
+            K::DeflectionRating,
+            M::Base,
+            T::NONE,
+            10.,
             &[
                 Tag::per_var(V::DaressosDanceStacks, 1.),
                 Tag::PercentStat {
@@ -348,25 +325,31 @@ pub(in crate::calc) fn inject_actor_buffs(
                 },
             ],
         );
-        push_all(
-            mods,
-            &[(TS::Player, K::Speed, M::Inc, T::NONE, 2.)],
+        mods.grant_player(
+            K::Speed,
+            M::Inc,
+            T::NONE,
+            2.,
             &[Tag::per_var(V::DaressosDanceStacks, 1.)],
         );
     }
     if has_fear {
         // `T[627] FearIncarnate`: +10% culling strike threshold per stack.
-        push_all(
-            mods,
-            &[(TS::Player, K::CullThreshold, M::Inc, T::NONE, 10.)],
+        mods.grant_player(
+            K::CullThreshold,
+            M::Inc,
+            T::NONE,
+            10.,
             &[Tag::per_var(V::FearIncarnateStacks, 1.)],
         );
     }
     if glory_rate > 0. {
         // `CSD[304]` (`BD[2866]`): shared 60% cap across all sources per Glory consumed in last 6s.
-        push_all(
-            mods,
-            &[(TS::Player, K::Damage, M::Inc, T::ATTACK, glory_rate)],
+        mods.grant_player(
+            K::Damage,
+            M::Inc,
+            T::ATTACK,
+            glory_rate,
             &[Tag::PerVar {
                 var: V::GloryConsumedRecently,
                 div: 1.,
@@ -387,20 +370,21 @@ pub(in crate::calc) fn inject_actor_buffs(
     if has_defiler {
         // `KeywordPopups[Defiler]`: having any amount of Defiler grants 10% more Physical Spell
         // damage (scaled by `bones_buff_effect_+%`, independent of stack count).
-        push_all(
-            mods,
-            &[(TS::Player, K::Damage, M::More, T::SPELL | T::PHYS, 10.)],
+        mods.grant_player(
+            K::Damage,
+            M::More,
+            T::SPELL | T::PHYS,
+            10.,
             &[
                 Tag::at_least(V::DefilerStacks, 1.),
                 Tag::BuffGrant(SR::DefilerEffect),
             ],
         );
     }
-    inject_adaptation(mods, snap, gate);
 }
 
 fn inject_persistent_buffs(
-    mods: &mut super::ModStore,
+    mods: &mut ModStore,
     buffs: &[super::BuffInput],
     snap: &super::StatSnapshot,
 ) {
@@ -408,9 +392,11 @@ fn inject_persistent_buffs(
         if let Some([per_sec, max_seconds, cull_threshold]) = buff.attrition {
             let max_s = max_seconds.max(0.);
             let cull = cull_threshold.max(0.);
-            push_all(
-                mods,
-                &[(TS::Player, K::HitDamage, M::More, T::NONE, per_sec)],
+            mods.grant_player(
+                K::HitDamage,
+                M::More,
+                T::NONE,
+                per_sec,
                 &[
                     C::EnemyRareOrUnique.into(),
                     Tag::PerVar {
@@ -421,9 +407,11 @@ fn inject_persistent_buffs(
                 ],
             );
             if max_s >= cull {
-                push_all(
-                    mods,
-                    &[(TS::Player, K::Flag(F::CullingStrike), M::Flag, T::NONE, 1.)],
+                mods.grant_player(
+                    K::Flag(F::CullingStrike),
+                    M::Flag,
+                    T::NONE,
+                    1.,
                     &[
                         C::EnemyRareOrUnique.into(),
                         Tag::at_least(V::AttritionSeconds, cull),
@@ -433,21 +421,19 @@ fn inject_persistent_buffs(
         }
         if buff.blood_harvest.is_some() {
             // `BD[3447] blood_harvest`: Strikes are Vampirically Boosted (+30% more Phys, 30% Phys Attack Life Leech).
-            push_all(
-                mods,
-                &[(
-                    TS::Player,
-                    K::Flag(F::VampiricBoost),
-                    M::Flag,
-                    T::STRIKE,
-                    1.,
-                )],
+            mods.grant_player(
+                K::Flag(F::VampiricBoost),
+                M::Flag,
+                T::STRIKE,
+                1.,
                 &[C::BloodHarvest.into()],
             );
             // `BD[3445] blood_harvest_reservation`: gain Blood Tithe instead of recovering Life from Leech.
-            push_all(
-                mods,
-                &[(TS::Player, K::Flag(F::CannotLeech), M::Flag, T::LIFE, 1.)],
+            mods.grant_player(
+                K::Flag(F::CannotLeech),
+                M::Flag,
+                T::LIFE,
+                1.,
                 &[Tag::Cond(C::BloodHarvest, true)],
             );
         }
@@ -479,354 +465,5 @@ fn inject_persistent_buffs(
             ],
             tags,
         );
-    }
-}
-
-impl super::StatSnapshot {
-    fn clamp_stacks(
-        &mut self,
-        var: V,
-        cap: f64,
-        active_key: &'static str,
-        max_key: &'static str,
-    ) -> f64 {
-        let raw = self.var(var);
-        let stacks = if raw.is_finite() {
-            raw.floor().clamp(0., cap)
-        } else {
-            0.
-        };
-        self.vars.insert(var, stacks);
-        self.skill_use
-            .extend([(active_key.into(), stacks), (max_key.into(), cap)]);
-        stacks
-    }
-
-    fn settle_defiler(&mut self, mods: &super::ModStore) {
-        let (interval, gain, loss, cap, effect) = {
-            let p = mods.view(TS::Player, self);
-            (
-                p.base(K::StackInterval(V::DefilerStacks), T::NONE),
-                p.base(K::StackGain(V::DefilerStacks), T::NONE),
-                p.base(K::StackLoss(V::DefilerStacks), T::NONE),
-                // `KeywordPopups[Defiler]`: base maximum is 10 Defiler.
-                p.eval(K::StackLimit(V::DefilerStacks), T::NONE, 10.)
-                    .floor()
-                    .max(0.),
-                p.mult(K::BuffEffect, T::DEFILER).max(0.),
-            )
-        };
-        if interval > 0. || gain > 0. {
-            self.defiler_effect = effect;
-            self.clamp_stacks(
-                V::DefilerStacks,
-                cap,
-                "defiler_stacks",
-                "max_defiler_stacks",
-            );
-            if effect != 1. {
-                self.skill_use
-                    .insert("defiler_effect_mult".into(), 100. * effect);
-            }
-            if interval > 0. {
-                self.skill_use
-                    .insert("defiler_corpse_interval_seconds".into(), 3.);
-            }
-        } else {
-            self.vars.remove(&V::DefilerStacks);
-            self.defiler_effect = 0.;
-        }
-        if loss > 0. {
-            self.skill_use
-                .insert("defiler_lost_on_physical_hit".into(), loss);
-        }
-    }
-
-    fn settle_gladiator_stances(&mut self, mods: &super::ModStore, buff_dur: f64) {
-        let (blood_dur, sand_dur, prowess_dur) = {
-            let p = mods.view(TS::Player, self);
-            (
-                p.base(K::NamedBuffDuration(NB::BloodthirstyGladiator), T::NONE),
-                p.base(K::NamedBuffDuration(NB::SkilledGladiator), T::NONE),
-                p.base(K::NamedBuffDuration(NB::GladiatorsProwess), T::NONE),
-            )
-        };
-        if blood_dur <= 0. {
-            self.conditions.remove(&C::BloodthirstyGladiator);
-        }
-        if sand_dur <= 0. {
-            self.conditions.remove(&C::SkilledGladiator);
-        }
-        if prowess_dur <= 0. {
-            self.conditions.remove(&C::GladiatorsProwess);
-        } else if self.has_cond(C::BloodthirstyGladiator) && self.has_cond(C::SkilledGladiator) {
-            self.conditions.insert(C::GladiatorsProwess);
-        }
-        if self.has_cond(C::GladiatorsProwess) {
-            self.conditions.remove(&C::BloodthirstyGladiator);
-            self.conditions.remove(&C::SkilledGladiator);
-        }
-        for (name, base_s) in [
-            ("bloodthirsty_gladiator_duration_seconds", blood_dur),
-            ("skilled_gladiator_duration_seconds", sand_dur),
-            ("gladiators_prowess_duration_seconds", prowess_dur),
-        ] {
-            if base_s > 0. {
-                self.skill_use.insert(name.into(), base_s * buff_dur);
-            }
-        }
-    }
-
-    fn settle_adaptation(&mut self, mods: &super::ModStore) {
-        let state = AdaptationState::read(mods, self);
-        if !state.has_source {
-            return;
-        }
-        self.skill_use
-            .insert("max_adaptations".into(), state.max_stacks);
-        self.skill_use
-            .insert("adaptation_effect_mult".into(), 100. * state.effect_mult);
-        if let Some(dur) = state.duration_s {
-            self.skill_use
-                .insert("adaptation_duration_seconds".into(), dur);
-        }
-        if !state.is_valid() {
-            return;
-        }
-        for (&(_, _, key), count) in ADAPTATION_SLOTS.iter().zip(state.counts) {
-            if count > 0. {
-                self.skill_use.insert(key.into(), count);
-            }
-        }
-        let [fire, cold, lightning] = state.counts;
-        for (key, bonus) in [
-            ("adaptation_fire_damage_pct", state.damage_per_fire * fire),
-            ("adaptation_cold_speed_pct", state.speed_per_cold * cold),
-            (
-                "adaptation_lightning_crit_pct",
-                state.crit_per_lightning * lightning,
-            ),
-        ] {
-            if bonus != 0. {
-                self.skill_use.insert(key.into(), bonus);
-            }
-        }
-    }
-
-    pub(in crate::calc) fn settle_overflowing_chalice(
-        &mut self,
-        mods: &super::ModStore,
-        buffs: &[super::BuffInput],
-        skill_tags: T,
-        main_cooldown_ms: Option<f64>,
-    ) {
-        if !has_overflowing_chalice(mods, self, buffs, skill_tags, main_cooldown_ms) {
-            self.conditions.remove(&C::OverflowingChalice);
-        }
-    }
-
-    pub(in crate::calc) fn settle_stacks(
-        &mut self,
-        mods: &super::ModStore,
-        buffs: &[super::BuffInput],
-        has_puppet_consumer: bool,
-    ) {
-        if !buffs.iter().any(|b| b.blood_harvest.is_some()) {
-            self.conditions.remove(&C::BloodHarvest);
-        }
-        if let Some(max_s) = buffs
-            .iter()
-            .filter_map(|b| b.attrition.map(|[_, max_seconds, _]| max_seconds.max(0.)))
-            .reduce(f64::max)
-        {
-            let raw = self.var(V::AttritionSeconds);
-            let stacks = if raw.is_finite() {
-                raw.floor().clamp(0., max_s)
-            } else {
-                0.
-            };
-            self.vars.insert(V::AttritionSeconds, stacks);
-        } else if let Some(secs) = self.vars.get_mut(&V::AttritionSeconds) {
-            *secs = if secs.is_finite() {
-                secs.floor().max(0.)
-            } else {
-                0.
-            };
-        }
-        self.max_rage = mods
-            .view(TS::Player, self)
-            .eval(K::MaxRage, T::NONE, self.constants.base_maximum_rage)
-            .floor()
-            .max(0.);
-        if self.has_cond(C::AtMaxRage) {
-            self.vars.entry(V::Rage).or_insert(self.max_rage);
-        }
-        let rage = self.var(V::Rage).floor().clamp(0., self.max_rage);
-        let reached = self.max_rage > 0. && rage == self.max_rage;
-        if self.vars.contains_key(&V::Rage) {
-            let lose = mods
-                .view(TS::Player, self)
-                .flag(F::LoseRageAtMaximum, T::NONE);
-            let lost = if reached && lose { rage } else { 0. };
-            if lose {
-                self.skill_use.insert("rage_lost_at_max".into(), lost);
-            }
-            self.vars.insert(V::Rage, rage - lost);
-            self.set_condition(C::AtMaxRage, reached && !lose);
-        }
-
-        let (jade_cap, jade_interval) = {
-            let p = mods.view(TS::Player, self);
-            (
-                p.base(K::StackLimit(V::JadeStacks), T::NONE),
-                p.base(K::StackInterval(V::JadeStacks), T::NONE),
-            )
-        };
-        if jade_cap > 0. {
-            self.clamp_stacks(V::JadeStacks, jade_cap, "jade_stacks", "max_jade_stacks");
-            self.skill_use
-                .insert("jade_buildup_seconds".into(), jade_interval);
-        }
-
-        let p = mods.view(TS::Player, self);
-        let cap = p.base(K::StackLimit(V::MountainTeachings), T::NONE);
-        if cap > 0. {
-            let duration = p.eval(K::BuffDuration, T::TEACHINGS, 0.);
-            let age = V::SecondsSinceMountainTeaching;
-            let active = self
-                .vars
-                .get(&V::MountainTeachings)
-                .copied()
-                .unwrap_or_else(|| f64::from(self.has_cond(C::HasStoneSkin)));
-            let stacks = if self.vars.contains_key(&age) && !self.within(age, duration) {
-                0.
-            } else {
-                active.floor().clamp(0., cap)
-            };
-            let gain = (p.base(K::OnImmobiliseChance, T::TEACHINGS) / 100.).clamp(0., cap - stacks);
-            self.set_condition(C::HasStoneSkin, stacks > 0.);
-            self.skill_use.extend([
-                ("mountain_teachings".into(), stacks),
-                ("teachings_per_power".into(), gain),
-                ("teaching_expiry_seconds".into(), duration),
-                ("max_teachings".into(), cap),
-            ]);
-        }
-
-        let buff_dur = mods.view(TS::Player, self).mult(K::BuffDuration, T::NONE);
-        self.settle_gladiator_stances(mods, buff_dur);
-
-        let (valour_gain, valour_presence, valour_cap, presence_dm) = {
-            let p = mods.view(TS::Player, self);
-            (
-                p.base(K::StackGain(V::ValourStacks), T::NONE),
-                p.base(K::StackInterval(V::ValourStacks), T::NONE),
-                p.eval(K::StackLimit(V::ValourStacks), T::NONE, 40.)
-                    .floor()
-                    .max(0.),
-                super::super::area_radius(40., p.presence_area()) * 10.,
-            )
-        };
-        if valour_gain > 0. || valour_presence > 0. {
-            self.clamp_stacks(
-                V::ValourStacks,
-                valour_cap,
-                "valour_stacks",
-                "max_valour_stacks",
-            );
-            if valour_gain > 0. {
-                self.skill_use
-                    .insert("valour_per_10_glory".into(), valour_gain);
-            }
-            if valour_presence > 0.
-                && self.has_cond(C::EnemyRareOrUnique)
-                && self.enemy_distance.is_none_or(|d| d <= presence_dm)
-            {
-                self.skill_use.insert(
-                    "valour_per_second_in_presence".into(),
-                    valour_presence / 2.0,
-                );
-            }
-        }
-
-        let (dance_gain, dance_loss) = {
-            let p = mods.view(TS::Player, self);
-            (
-                p.base(K::StackGain(V::DaressosDanceStacks), T::NONE),
-                p.base(K::StackLoss(V::DaressosDanceStacks), T::NONE),
-            )
-        };
-        if dance_gain > 0. {
-            // `BD[3350] daressos_dance` fixed stack limit is 10.
-            self.clamp_stacks(
-                V::DaressosDanceStacks,
-                10.,
-                "daressos_dance_stacks",
-                "max_daressos_dance_stacks",
-            );
-            self.skill_use
-                .insert("daressos_dance_per_frenzy_consumed".into(), dance_gain);
-        }
-        if dance_loss > 0. {
-            self.skill_use
-                .insert("daressos_dance_lost_on_hit_taken".into(), dance_loss);
-        }
-
-        if mods
-            .view(TS::Player, self)
-            .base(K::StackGain(V::FearIncarnateStacks), T::NONE)
-            > 0.
-        {
-            // `BD[3091] fear_incarnate_buff` (`T[627]`, dur=10s) fixed stack limit is 20.
-            self.clamp_stacks(
-                V::FearIncarnateStacks,
-                20.,
-                "fear_incarnate_stacks",
-                "max_fear_incarnate_stacks",
-            );
-            self.skill_use
-                .insert("fear_incarnate_duration_seconds".into(), 10. * buff_dur);
-        }
-
-        let (pm_chance, pm_cap, pm_effect, pm_dur) = {
-            let p = mods.view(TS::Player, self);
-            (
-                p.base(K::StackGain(V::PuppetMasterStacks), T::NONE),
-                p.eval(K::StackLimit(V::PuppetMasterStacks), T::NONE, 5.)
-                    .floor()
-                    .max(0.),
-                p.mult(K::PuppetMasterEffect, T::NONE).max(0.),
-                p.mult(K::PuppetMasterDuration, T::NONE).max(0.),
-            )
-        };
-        if has_puppet_consumer && pm_chance > 0. {
-            // Baseline Puppet Master cap is 5 stacks (`BD[1261]`); each stack lasts 8s independently.
-            self.puppet_master_effect = pm_effect;
-            self.clamp_stacks(
-                V::PuppetMasterStacks,
-                pm_cap,
-                "puppet_master_stacks",
-                "max_puppet_master_stacks",
-            );
-            if pm_effect != 1. {
-                self.skill_use
-                    .insert("puppet_master_effect_mult".into(), 100. * pm_effect);
-            }
-            self.skill_use
-                .insert("puppet_master_on_command_pct".into(), pm_chance);
-            self.skill_use.insert(
-                "puppet_master_duration_seconds".into(),
-                8. * pm_dur * buff_dur,
-            );
-        }
-        if mods.view(TS::Player, self).flag(F::SandsOfTime, T::NONE) {
-            let (speed, area) = crate::plugins::sands_of_time(self.var(V::SecondsSinceSandsOfTime));
-            self.skill_use.extend([
-                ("sands_of_time_skill_speed_pct".into(), speed),
-                ("sands_of_time_area_of_effect_pct".into(), area),
-            ]);
-        }
-        self.settle_defiler(mods);
-        self.settle_adaptation(mods);
     }
 }

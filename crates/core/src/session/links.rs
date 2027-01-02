@@ -85,10 +85,7 @@ fn hydrate_projected_pack_minion_links(build: &mut BuildSpec, pack: &GamePack) {
 }
 
 fn linked_buff_target(build: &BuildSpec) -> Option<&str> {
-    let target = build
-        .skill_parent
-        .as_deref()
-        .or_else(|| build.skill_level.as_ref().map(|(id, _)| id.as_str()))?;
+    let target = build.selected_gem_id()?;
     let detached = build.skill_detached_from_meta && build.meta_links.contains_key(target);
     (!detached).then_some(target)
 }
@@ -127,10 +124,7 @@ fn sync_projected_buff_supports(build: &mut BuildSpec, pack: &GamePack) {
 
 type GroupIdentity = (String, bool, Option<String>);
 fn single_group_identity(build: &BuildSpec) -> Option<GroupIdentity> {
-    let owner = build
-        .skill_parent
-        .as_deref()
-        .or_else(|| build.skill_level.as_ref().map(|(id, _)| id.as_str()))?;
+    let owner = build.selected_gem_id()?;
     let trigger_owner = build.trigger_group.as_ref().map(|tg| tg.owner.0.clone());
     Some((
         owner.to_owned(),

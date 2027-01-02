@@ -116,27 +116,20 @@ impl ResolvedLinks {
             .as_ref()
             .map(|_| vec![Vec::new(); supports.len()]);
         for (actor, delivery) in actors {
-            let (claims, _) = gems::expand_grant_closure_with(
-                ctx.pack,
-                actor,
-                supports,
-                delivery,
-                |effect, _, matched, conflicts, other| {
-                    let direct =
-                        actor.effect_id == owner.effect_id && effect.effect_id == owner.effect_id;
-                    for (i, applied) in owner_ok.iter_mut().enumerate() {
-                        if !matched[i] || conflicts[i] || other[i] {
-                            continue;
-                        }
-                        *applied |= direct;
-                        if let Some(rows) = &mut targets
-                            && !rows[i].contains(&effect.effect_id)
-                        {
-                            rows[i].push(effect.effect_id.clone());
-                        }
+            let (claims, _) =
+                gems::expand_grant_closure_with(ctx.pack, actor, supports, delivery, |claim| {
+                    if !claim.applied {
+                        return;
                     }
-                },
-            );
+                    let i = claim.index;
+                    let id = &claim.effect.effect_id;
+                    owner_ok[i] |= actor.effect_id == owner.effect_id && id == &owner.effect_id;
+                    if let Some(rows) = &mut targets
+                        && !rows[i].contains(id)
+                    {
+                        rows[i].push(id.clone());
+                    }
+                });
             for (hit, claim) in eligible.iter_mut().zip(claims) {
                 *hit |= claim;
             }

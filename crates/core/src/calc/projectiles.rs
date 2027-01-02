@@ -1,25 +1,59 @@
 //! A launch can produce several projectiles without hitting one target several times.
-use super::{AggMode, ModKey as K, ModView, TagMask as T, eval_tags};
+use super::{AggMode, ModKey as K, ModView, TagMask as T, eval_tags, put_positive};
 
 use crate::{CoverageGate, ProjectileStat as P, ScenarioInput, resolve::UnsupLog};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 impl ModView<'_> {
+    fn base_projectiles(self, ctx: T, fallback: f64) -> f64 {
+        let count = self.base(K::BaseProjectiles, ctx);
+        if count > 0. { count } else { fallback }
+    }
+
+    fn projectile_bonuses(self, ctx: T) -> (f64, f64) {
+        let extra = self.base(K::ExtraProjectileChance, ctx).max(0.) / 100.;
+        let double = self.base(K::DoubleProjectilesChance, ctx).clamp(0., 100.) / 100.;
+        (extra, double)
+    }
+
     pub(super) fn projectile_count(self, ctx: T, fallback: f64) -> f64 {
-        if !ctx.matches(T::PROJECTILE_NUMBER, T::NONE) {
+        if !ctx.contains(T::PROJECTILE_NUMBER) {
             return fallback;
         }
-        let count = self.base(K::BaseProjectiles, ctx);
-        let base = if count > 0. { count } else { fallback };
-        if ctx.matches(T::FIXED_PROJECTILES, T::NONE) {
+        let base = self.base_projectiles(ctx, fallback);
+        if ctx.contains(T::FIXED_PROJECTILES) {
             return base;
         }
-        let extra =
-            self.base(K::ExtraProjectileChance, ctx).max(0.) / 100. + self.snap.impact.extra_volley;
-        let fired = self.eval(K::ExtraProjectiles, ctx, base + extra).max(0.);
-        let double_chance = self.base(K::DoubleProjectilesChance, ctx).clamp(0., 100.) / 100.;
-        fired * (1. + double_chance)
+        let (extra, double) = self.projectile_bonuses(ctx);
+        let bonus = extra + self.snap.impact.extra_volley;
+        self.eval(K::ExtraProjectiles, ctx, base + bonus).max(0.) * (1. + double)
+    }
+
+    // Embers cap each volley separately. Nova is ineligible for these skills.
+    pub(crate) fn ember_volleys(self, ctx: T, mut visit: impl FnMut(f64, f64)) {
+        fn outcomes(p: f64, base: f64, boosted: f64) -> impl Iterator<Item = (f64, f64)> {
+            let normal = (p < 1.).then_some((1. - p, base));
+            let extra = if p <= 0. { None } else { Some((p, boosted)) };
+            normal.into_iter().chain(extra)
+        }
+        let base = self.base_projectiles(ctx, 1.);
+        if !ctx.matches(T::PROJECTILE_NUMBER, T::FIXED_PROJECTILES) {
+            return visit(1., base);
+        }
+        let (extra, double) = self.projectile_bonuses(ctx);
+        let guaranteed = extra.floor();
+        let base = base + guaranteed;
+        let volley = self.base(K::ExtraVolleyChance(2), ctx).clamp(0., 100.) / 100.;
+        // Roll +1 and +2 before rounding the modified count, then roll doubling.
+        for (p_one, n) in outcomes(extra - guaranteed, base, base + 1.) {
+            for (p_two, n) in outcomes(volley, n, n + 2.) {
+                let count = self.eval(K::ExtraProjectiles, ctx, n).floor().max(0.);
+                for (p_double, n) in outcomes(double, count, count * 2.) {
+                    visit(p_one * p_two * p_double, n);
+                }
+            }
+        }
     }
 
     fn projectile_speed_inc(self, ctx: T) -> f64 {
@@ -73,10 +107,10 @@ pub(crate) struct Impact {
 }
 
 impl ModView<'_> {
-    pub(super) fn projectile_damage(self, ctx: T, primary: bool) -> (f64, f64) {
+    pub(super) fn projectile_damage(self, ctx: T) -> (f64, f64) {
         use crate::FlagId as F;
-        let mut inc = if ctx.matches(T::PROJECTILE, T::NONE) && self.flag(F::ProjSpeedToDamage, ctx)
-            || ctx.matches(T::ATTACK | T::BOW, T::NONE) && self.flag(F::ArrowSpeedToBowDamage, ctx)
+        let mut inc = if ctx.contains(T::PROJECTILE) && self.flag(F::ProjSpeedToDamage, ctx)
+            || ctx.contains(T::ATTACK | T::BOW) && self.flag(F::ArrowSpeedToBowDamage, ctx)
         {
             self.projectile_speed_inc(ctx)
         } else {
@@ -84,7 +118,7 @@ impl ModView<'_> {
         };
         let mut more = 1.;
         // Linked secondary hits do not travel along the main projectile's path.
-        if let Some(path) = self.snap.impact.path.filter(|_| primary) {
+        if let Some(path) = self.snap.impact.path.filter(|_| self.uses_main_skill()) {
             for (event, occurred) in [
                 (P::AfterPierce, path.pierced > 0),
                 (P::AfterFork, path.forked),
@@ -109,7 +143,7 @@ impl ModView<'_> {
     ) -> Impact {
         let stat = |s| self.base(K::Projectile(s), ctx);
         let mut impact = Impact::default();
-        if ctx.matches(T::PROJECTILE, T::NONE) && self.flag(crate::FlagId::ProjectileNova, ctx) {
+        if ctx.contains(T::PROJECTILE) && self.flag(crate::FlagId::ProjectileNova, ctx) {
             out.insert("projectiles_fire_in_nova".into(), 1.);
         }
         if ctx.matches(T::PROJECTILE_SPEED, T::NONE) {
@@ -134,7 +168,7 @@ impl ModView<'_> {
             }
         }
         let lightning = self.flag(crate::FlagId::ChainingLightning, ctx);
-        let bonus = if lightning && !ctx.matches(T::PROJECTILE, T::NONE) {
+        let bonus = if lightning && !ctx.contains(T::PROJECTILE) {
             self.base(K::NonProjectileLightningChains, ctx)
         } else {
             0.
@@ -149,7 +183,7 @@ impl ModView<'_> {
         if lightning && impact.chains > 0. {
             out.insert("lightning_rod_chain_budget".into(), impact.chains);
         }
-        if !ctx.matches(T::PROJECTILE, T::NONE) {
+        if !ctx.contains(T::PROJECTILE) {
             return impact;
         }
         self.settle_collision(
@@ -253,11 +287,5 @@ impl ModView<'_> {
         if can_fork && (fork > 0. || path.forked || extra_fork > 0.) {
             put_positive(out, "projectiles_per_fork", 2. + chance(P::ExtraFork));
         }
-    }
-}
-
-fn put_positive(out: &mut BTreeMap<String, f64>, name: &str, value: f64) {
-    if value > 0. {
-        out.insert(name.into(), value);
     }
 }

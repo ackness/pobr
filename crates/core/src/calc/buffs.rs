@@ -13,29 +13,27 @@ const BARRAGE_PER_CHARGE: &str = "empower_barrage_number_of_barrage_repeats_per_
 const OVERKILL: &str = "herald_of_ash_overkill_threshold_%";
 const SLOW: &str = "base_skill_debuff_action_speed_+%_final_to_inflict";
 const MOVE_SLOW: &str = "active_skill_base_slow_debuff_movement_speed_+%_final";
+fn has_action_time(set: &SkillStatSetRecord) -> bool {
+    !["Instant", "NoAttackOrCastTime", "Triggered"]
+        .iter()
+        .any(|ty| has_ci(&set.skill_types, ty))
+}
+
 fn variable_attack_time(set: &SkillStatSetRecord) -> bool {
-    has_ci(&set.skill_types, "Attack")
-        && ![
-            "Instant",
-            "FixedAttackTime",
-            "NoAttackOrCastTime",
-            "Triggered",
-            "UsedByProxy",
-        ]
+    let has = |ty| has_ci(&set.skill_types, ty);
+    has("Attack") && !has("FixedAttackTime") && !has("UsedByProxy") && has_action_time(set)
+}
+
+fn has_manual_use(set: &SkillStatSetRecord) -> bool {
+    !["Persistent", "HasReservation", "Triggered"]
         .iter()
         .any(|ty| has_ci(&set.skill_types, ty))
 }
 
 fn can_cast(set: &SkillStatSetRecord) -> bool {
     (has_ci(&set.skill_types, "Spell") || set.empowering_cry() || set.supported_mark())
-        && ![
-            "Instant",
-            "FixedCastTime",
-            "NoAttackOrCastTime",
-            "Triggered",
-        ]
-        .iter()
-        .any(|t| has_ci(&set.skill_types, t))
+        && !has_ci(&set.skill_types, "FixedCastTime")
+        && has_action_time(set)
 }
 
 #[derive(Default)]
@@ -107,8 +105,9 @@ impl LocalBonuses {
 }
 
 pub(super) mod debuff;
-pub(super) mod hits;
+mod hits;
 mod links;
+mod scope;
 pub(crate) use debuff::{debuff, debuff_input};
 pub(crate) use links::{SupportBindings, curse_ground};
 pub(super) mod marks;
@@ -315,10 +314,7 @@ impl BuffInput {
                 .remove("demon_transformation_cooldown_does_not_tick")
                 .is_some();
         let manual = local.aura_curse.is_none();
-        let manual_use = manual
-            && !has_ci(&set.skill_types, "Persistent")
-            && !has_ci(&set.skill_types, "HasReservation")
-            && !has_ci(&set.skill_types, "Triggered");
+        let manual_use = manual && has_manual_use(set);
         let can_pay_cost = manual && (level.has_cost() || manual_use);
         let costs = can_pay_cost.then(|| {
             let mut costs = super::SkillCosts::from(level);
@@ -715,10 +711,7 @@ impl BuffInput {
     pub(crate) fn is_active_pack(&self, build: &crate::BuildSpec) -> bool {
         self.pack.is_some()
             && build.active_minion.is_some()
-            && build
-                .skill_level
-                .as_ref()
-                .is_some_and(|(id, _)| id == &self.id)
+            && build.selected_skill_id() == Some(&self.id)
     }
 
     pub(crate) fn pack_minion_view<'a>(
@@ -822,15 +815,16 @@ impl BuffInput {
         };
         if let Some(group) = &self.pack {
             let mv = self.pack_minion_view(mods, snap, build);
-            for (name, value) in group.settle(
-                self,
-                mv,
-                build,
-                order,
-                survival.companion_redirect.as_ref(),
-                gate,
-            ) {
-                put(name, value);
+            group.settle(l, mv, build, order, gate, &mut put);
+            if let Some(redirect) = survival
+                .companion_redirect
+                .as_ref()
+                .filter(|r| r.skill_id == self.id)
+            {
+                redirect.report(l.recoup, gate, &mut put);
+            } else if l.recoup > 0. {
+                gate.unsupported
+                    .log(&self.id, RECOUP, 100. * l.recoup, "missing_companion_hit");
             }
         }
         self.settle_demon_form(mods, snap, survival, gate, &mut put);
@@ -974,22 +968,14 @@ impl BuffInput {
                 put("stealth_darkness_gained", gain);
             }
         }
-        let minion_death_mana = if l
-            .mods
-            .contains_for(TargetSel::Minion, K::MinionDeathManaRecoupPct)
+        let key = K::MinionDeathManaRecoupPct;
+        if let Some(target) = [TargetSel::Minion, TargetSel::Player]
+            .into_iter()
+            .find(|&target| l.mods.contains_for(target, key))
+            && let recoup = p.for_target(target).base(key, tags | TagMask::MINION)
+            && recoup > 0.
         {
-            p.for_target(TargetSel::Minion)
-                .base(K::MinionDeathManaRecoupPct, tags | TagMask::MINION)
-        } else if l
-            .mods
-            .contains_for(TargetSel::Player, K::MinionDeathManaRecoupPct)
-        {
-            p.base(K::MinionDeathManaRecoupPct, tags | TagMask::MINION)
-        } else {
-            0.
-        };
-        if minion_death_mana > 0. {
-            put("mana_recoup_on_minion_death_pct", minion_death_mana);
+            put("mana_recoup_on_minion_death_pct", recoup);
         }
         if l.mods.contains(K::DetonationTime) {
             let time = p.base(K::DetonationTime, tags) * p.mult(K::DetonationTime, tags);
@@ -1039,7 +1025,7 @@ impl BuffInput {
                 );
             }
         }
-        if tags.matches(TagMask::HERALD | TagMask::ELEM, TagMask::NONE) {
+        if tags.contains(TagMask::HERALD | TagMask::ELEM) {
             let hit = l.mods.view(TargetSel::Player, snap);
             put(
                 "supported_elemental_hit_mult",
@@ -1047,21 +1033,7 @@ impl BuffInput {
             );
         }
         self.settle_costs_and_use(p, gate, put);
-        let has_rearm = l.mods.contains(K::RearmChance)
-            || (tags.matches(TagMask::HAZARD, TagMask::NONE)
-                || tags.matches(TagMask::TRAP, TagMask::NONE)
-                || tags.matches(TagMask::GRENADE, TagMask::NONE))
-                && p.base(K::RearmChance, tags) > 0.;
-        if has_rearm {
-            let raw = p.base(K::RearmChance, tags).max(0.);
-            let chance = if tags.matches(TagMask::GRENADE, TagMask::NONE) {
-                raw.min(100.)
-            } else {
-                raw
-            };
-            put("rearm_chance_pct", chance);
-            put("expected_rearms", chance / 100.);
-        }
+        p.report_rearms(tags, l.mods.contains(K::RearmChance), &mut *put);
         if self.reservation_inc != 0. || l.reservation.is_some() {
             let owner = l.reservation.unwrap_or(tags) | TagMask::SPIRIT;
             let efficiency = p.mult_with_inc(K::ReservationEfficiency, owner, self.reservation_inc);
@@ -1080,7 +1052,7 @@ impl BuffInput {
             );
         }
         if let Some(ms) = self.cast_ms {
-            let speed = p.action_speed(tags, tags.matches(TagMask::SPELL, TagMask::NONE));
+            let speed = p.action_speed(tags, tags.contains(TagMask::SPELL));
             put("cast_speed_mult", 100. * speed);
             if speed > 0. {
                 put("cast_time_seconds", ms / 1000. / speed);
@@ -1091,7 +1063,7 @@ impl BuffInput {
             let rarity = super::enemy_debuff_mult(&snap.conditions);
             let mult =
                 p.mult_with_inc(K::SlowPotency, tags, l.curse_inc) * l.aura_curse.unwrap_or(1.);
-            let magnitude = if tags.matches(TagMask::CURSE, TagMask::NONE) {
+            let magnitude = if tags.contains(TagMask::CURSE) {
                 (base * mult * rarity).floor() * rarity
             } else {
                 base * mult * rarity
@@ -1141,15 +1113,8 @@ impl BuffInput {
         p.glory(tags, &mut *put);
         p.echoes(tags, &mut *put);
         p.spell_repeats(tags, &mut *put);
-        let cascades = p.base(K::SpellCascadesPerSide, tags);
-        if cascades > 0. {
-            put("cascades_per_side", cascades);
-            let side_area = p.inc(K::CascadeSideArea, tags);
-            if side_area != 0. {
-                put("cascade_side_area_pct", side_area);
-            }
-        }
-        if tags.matches(TagMask::WARCRY, TagMask::NONE) {
+        p.report_cascades(tags, &mut *put);
+        if tags.contains(TagMask::WARCRY) {
             let warcry_explode = p.base(K::WarcryCorpseExplodePct, TagMask::WARCRY).max(0.);
             if warcry_explode > 0. {
                 put("warcry_corpse_explode_pct", warcry_explode);
@@ -1178,8 +1143,8 @@ impl BuffInput {
             .floor()
             .max(0.0);
         if l.mods.contains(K::OnHitChance) {
-            let warcry_blinds = tags.matches(TagMask::WARCRY, TagMask::NONE)
-                && p.flag(crate::FlagId::WarcryInflictsBlind, tags);
+            let warcry_blinds =
+                tags.contains(TagMask::WARCRY) && p.flag(crate::FlagId::WarcryInflictsBlind, tags);
             for (name, kind) in [
                 ("maim_chance", TagMask::MAIM),
                 ("blind_chance", TagMask::BLIND),
@@ -1241,8 +1206,8 @@ impl BuffInput {
             put("ally_guard_seconds", l.ally_guard * duration);
             put("ally_guard_interval_seconds", 6.);
         }
-        let infinite_curse = tags.matches(TagMask::CURSE, TagMask::NONE)
-            && p.flag(crate::FlagId::InfiniteCurseDuration, tags);
+        let infinite_curse =
+            tags.contains(TagMask::CURSE) && p.flag(crate::FlagId::InfiniteCurseDuration, tags);
         let mut curse_duration_s = None;
         if infinite_curse {
             put("infinite_duration", 1.);
