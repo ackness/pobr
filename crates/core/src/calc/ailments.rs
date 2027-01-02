@@ -314,7 +314,7 @@ pub(super) fn validate_control_sources(
         } else {
             main | controls
         };
-        if sources & kind != TagMask::NONE {
+        if sources.intersects(kind) {
             continue;
         }
         let source = (&effect.instance_id, group);
@@ -500,7 +500,7 @@ impl<'a> AilmentCtx<'a> {
     }
 
     fn prohibited(&self, dt: DamageType) -> bool {
-        self.damage_mask & TagMask::damage_ctx(dt) != TagMask::NONE
+        self.damage_mask.intersects(TagMask::damage_ctx(dt))
     }
 
     fn faster(&self, ctx: TagMask) -> f64 {
@@ -508,9 +508,9 @@ impl<'a> AilmentCtx<'a> {
         (1.0 + inc / 100.0).max(0.01) * more.max(0.01)
     }
 
-    fn chance_terms(&self, ctx: TagMask) -> (f64, f64, f64) {
-        let (b, i, m, ..) = self.p.agg(ModKey::AilmentChance, ctx);
-        (b, i, m)
+    fn chance_terms(&self, kind: TagMask, ctx: TagMask) -> (f64, f64, f64) {
+        let (base, inc, more, ..) = self.p.agg(ModKey::AilmentChance, ctx);
+        (base, inc, self.p.scale_ailment_chance(kind, ctx, more))
     }
 
     fn effect_pair(&self, ctx: TagMask) -> [f64; 2] {
@@ -564,11 +564,7 @@ impl<'a> AilmentCtx<'a> {
     }
 
     fn hand_crit_factors(&self, h: &HandHit) -> (f64, f64, f64) {
-        let crit_on_hit = if h.hit.hit_chance > 0.0 {
-            (h.hit.crit_chance / h.hit.hit_chance).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        let crit_on_hit = h.hit.crit_on_hit();
         // Combine each roll's damage with its own additive magnitude before averaging.
         let q = if self.build.scenario.apply_crit_average {
             crit_on_hit
@@ -577,50 +573,6 @@ impl<'a> AilmentCtx<'a> {
         };
         let factor = hand_magnitude([1., 1.], h.hit.crit_mult, q);
         (crit_on_hit, q, factor)
-    }
-}
-
-#[derive(Clone, Copy)]
-struct BleedPoisonChances {
-    bleed_terms: (f64, f64, f64),
-    poison_terms: (f64, f64, f64),
-    bleed_from_poison: bool,
-    poison_from_bleed: bool,
-}
-
-impl BleedPoisonChances {
-    fn new(acx: &AilmentCtx<'_>, bld_ctx: TagMask, psn_ctx: TagMask) -> Self {
-        Self {
-            bleed_terms: acx.chance_terms(bld_ctx),
-            poison_terms: acx.chance_terms(psn_ctx),
-            bleed_from_poison: acx.flag(FlagId::BleedBecomesPoison),
-            poison_from_bleed: acx.flag(FlagId::PoisonBecomesBleed),
-        }
-    }
-
-    // Both replacements read the original bases. Increases and limits stay with the destination.
-    fn for_local(self, local_bleed: f64) -> (f64, f64) {
-        let bleed = self.bleed_terms.0 + local_bleed;
-        let poison = self.poison_terms.0;
-        let apply = |base, (_, inc, more)| chance_frac(buildup(0., None, 0., (base, inc, more)));
-        (
-            apply(
-                if self.bleed_from_poison {
-                    poison
-                } else {
-                    bleed
-                },
-                self.bleed_terms,
-            ),
-            apply(
-                if self.poison_from_bleed {
-                    bleed
-                } else {
-                    poison
-                },
-                self.poison_terms,
-            ),
-        )
     }
 }
 
@@ -650,7 +602,7 @@ fn report_cold_and_shock_caps(
 fn settle_bleed(
     acx: &AilmentCtx<'_>,
     bld_ctx: TagMask,
-    bp: BleedPoisonChances,
+    chance_for_hand: impl Fn(f64) -> f64,
     report: &mut BTreeMap<String, f64>,
 ) -> (f64, f64, f64) {
     let c = &acx.snap.constants;
@@ -694,10 +646,10 @@ fn settle_bleed(
     let phys = acx.ailment_dot_taken(DamageType::Physical);
     let hand_aps = acx.rates.hand_hit_rate;
 
-    let mut eff_bleed_ch = bp.for_local(0.).0;
+    let mut eff_bleed_ch = chance_for_hand(0.);
     let mut hit_bld = 0.0_f64;
     for h in &acx.hits.hands {
-        let hb_ch = bp.for_local(h.local_bleed_chance).0;
+        let hb_ch = chance_for_hand(h.local_bleed_chance);
         eff_bleed_ch = eff_bleed_ch.max(hb_ch);
         let bld_hit = acx.contribution(TagMask::BLEED, h.hit.damaging_hit);
         if cannot_bleed || hand_aps <= 0.0 || hb_ch <= 0.0 || bld_hit <= 0.0 {
@@ -728,7 +680,7 @@ struct PoisonOutcome {
 fn settle_poison(
     acx: &AilmentCtx<'_>,
     psn_ctx: TagMask,
-    bp: BleedPoisonChances,
+    chance_for_hand: impl Fn(f64) -> f64,
     report: &mut BTreeMap<String, f64>,
 ) -> PoisonOutcome {
     let c = &acx.snap.constants;
@@ -765,13 +717,13 @@ fn settle_poison(
     let chaos = acx.ailment_dot_taken(DamageType::Chaos);
     let hand_aps = acx.rates.hand_hit_rate;
 
-    let mut eff_chance = bp.for_local(0.).1;
+    let mut eff_chance = chance_for_hand(0.);
     let (mut base_capped, mut base_uncapped, mut per_application) = (0.0_f64, 0.0_f64, 0.0_f64);
     let (mut capped, mut uncapped): (Vec<Vec<Applications>>, Vec<Vec<Applications>>) =
         (Vec::new(), Vec::new());
     for h in &acx.hits.hands {
         let (crit_on_hit, q, factor) = acx.hand_crit_factors(h);
-        let hp_base = bp.for_local(h.local_bleed_chance).1;
+        let hp_base = chance_for_hand(h.local_bleed_chance);
         let hp_ch = if acx.build.deals_no_hit_damage {
             1.
         } else if psn_crit && crit_on_hit > 0.0 {
@@ -883,10 +835,7 @@ fn settle_poison(
 fn settle_shock(acx: &AilmentCtx<'_>, shk_ctx: TagMask) -> (f64, f64, f64) {
     let c = &acx.snap.constants;
     let shock = acx.effect_pair(shk_ctx);
-    let mut shock_terms = acx.chance_terms(shk_ctx);
-    shock_terms.2 = acx
-        .p
-        .scale_ailment_chance(TagMask::SHOCK, shk_ctx, shock_terms.2);
+    let shock_terms = acx.chance_terms(TagMask::SHOCK, shk_ctx);
     let cannot_shock = acx.blocked(shk_ctx);
     // Against monsters, chill and shock last 8s. The shorter player durations apply to us.
     let shock_duration = acx.duration(TagMask::SHOCK, c.base_shock_duration);
@@ -937,17 +886,15 @@ fn settle_ignite(
     let ignite = acx.effect_pair(ign_ctx);
     let ign_m = ignite[0];
     let ign_f = acx.faster(ign_ctx);
-    let mut ignite_terms = acx.chance_terms(ign_ctx);
-    ignite_terms.2 = acx
-        .p
-        .scale_ailment_chance(TagMask::IGNITE, ign_ctx, ignite_terms.2);
+    let ignite_terms = acx.chance_terms(TagMask::IGNITE, ign_ctx);
     let ignite_dt = if acx.flag(FlagId::IgniteDealsChaos) {
         DamageType::Chaos
     } else {
         DamageType::Fire
     };
-    let cannot_ignite = acx.blocked(ign_ctx) || acx.prohibited(ignite_dt);
-    let duration = if acx.blocked(ign_ctx) {
+    let blocked = acx.blocked(ign_ctx);
+    let cannot_ignite = blocked || acx.prohibited(ignite_dt);
+    let duration = if blocked {
         0.
     } else {
         c.base_ignite_duration * acx.p.mult(ModKey::AilmentDuration, ign_ctx) / ign_f
@@ -1163,11 +1110,26 @@ pub(super) fn compute_ailments_dot(
         TagMask::SHOCK,
     ]
     .map(|kind| acx.skill_ctx | kind.ailment_ctx());
-    let bp = BleedPoisonChances::new(&acx, bld_ctx | pctx.elements, psn_ctx);
+    let bleed = acx.chance_terms(TagMask::BLEED, bld_ctx | pctx.elements);
+    let poison = acx.chance_terms(TagMask::POISON, psn_ctx);
+    // Only the base changes source. Increases and limits stay with the destination.
+    let [bleed_for_hand, poison_for_hand] = [(TagMask::BLEED, bleed), (TagMask::POISON, poison)]
+        .map(|(kind, (_, inc, more))| {
+            let source = acx.p.ailment_base_source(acx.skill_ctx, kind);
+            move |local_bleed| {
+                let base = if source == TagMask::BLEED {
+                    bleed.0 + local_bleed
+                } else {
+                    poison.0
+                };
+                chance_frac(buildup(0., None, 0., (base, inc, more)))
+            }
+        });
 
     report_cold_and_shock_caps(&acx, shk_ctx, report);
-    let (bleed_dps, bleed_chance, bleed_duration) = settle_bleed(&acx, bld_ctx, bp, report);
-    let poison = settle_poison(&acx, psn_ctx, bp, report);
+    let (bleed_dps, bleed_chance, bleed_duration) =
+        settle_bleed(&acx, bld_ctx, bleed_for_hand, report);
+    let poison = settle_poison(&acx, psn_ctx, poison_for_hand, report);
     let (shock_effect, shock_chance, shock_duration) = settle_shock(&acx, shk_ctx);
     let freeze_duration = acx.duration(TagMask::FREEZE, snap.constants.freeze_duration);
     let hands = if build.can_hit() {

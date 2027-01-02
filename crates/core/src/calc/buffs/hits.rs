@@ -326,16 +326,8 @@ fn ailment_mult(p: ModView<'_>, ctx: T, kind: T) -> f64 {
     p.scale_ailment_chance(kind, tags, p.mult(K::AilmentChance, tags))
 }
 
-fn swapped_source(p: ModView<'_>, ctx: T, kind: T) -> Option<T> {
-    match kind {
-        T::BLEED if p.flag(crate::FlagId::BleedBecomesPoison, ctx) => Some(T::POISON),
-        T::POISON if p.flag(crate::FlagId::PoisonBecomesBleed, ctx) => Some(T::BLEED),
-        _ => None,
-    }
-}
-
 fn hand_ailment_base(p: ModView<'_>, h: &ProjectedHand, kind: T) -> f64 {
-    let source = swapped_source(p, h.ctx, kind).unwrap_or(kind);
+    let source = p.ailment_base_source(h.ctx, kind);
     let base = p.base(K::AilmentChance, h.ctx | source.ailment_ctx());
     if source == T::BLEED {
         base + h.local_bleed
@@ -351,7 +343,7 @@ fn hand_ailment_pct(p: ModView<'_>, h: &ProjectedHand, kind: T) -> f64 {
     let base = hand_ailment_base(p, h, kind).max(0.);
     let pct = (base * ailment_mult(p, h.ctx, kind)).clamp(0., 100.);
     if kind == T::POISON && p.flag(crate::FlagId::PoisonOnCrit, h.ctx) && h.hit.hit_chance > 0. {
-        let crit = (h.hit.crit_chance / h.hit.hit_chance).clamp(0., 1.);
+        let crit = h.hit.crit_on_hit();
         (pct + crit * (100. - pct)).clamp(0., 100.)
     } else {
         pct
@@ -708,8 +700,8 @@ fn report_settled_buff_hit(
         } else if affects(K::AilmentChance, kind_ctx)
             || hands
                 .iter()
-                .filter_map(|h| swapped_source(p, h.ctx, kind))
-                .any(|src| affects(K::AilmentChance, src.ailment_ctx()))
+                .map(|h| p.ailment_base_source(h.ctx, kind))
+                .any(|src| src != kind && affects(K::AilmentChance, src.ailment_ctx()))
         {
             let mult = hands
                 .iter()

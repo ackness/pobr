@@ -497,6 +497,17 @@ pub(crate) struct ResolvedHit {
     pub stun_buildup: f64,
 }
 
+impl ResolvedHit {
+    /// The stored critical chance includes misses. A landed hit only rolls against this share.
+    pub(crate) fn crit_on_hit(&self) -> f64 {
+        if self.hit_chance > 0. {
+            (self.crit_chance / self.hit_chance).clamp(0., 1.)
+        } else {
+            0.
+        }
+    }
+}
+
 /// A hidden split applies only to the base. Local physical rolls and quality come later.
 pub(super) fn settle_weapon_base(
     w: &super::WeaponSpec,

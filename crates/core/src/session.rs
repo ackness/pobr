@@ -1136,11 +1136,7 @@ define_metrics!(
                 .map(|h| {
                     let base = player.chance_on_hit(h.ctx, T::KNOCKBACK);
                     let crit = player.chance_on_hit(h.ctx | T::CRITICAL, T::KNOCKBACK);
-                    let q = if h.hit.hit_chance > 0. {
-                        (h.hit.crit_chance / h.hit.hit_chance).clamp(0., 1.)
-                    } else {
-                        0.
-                    };
+                    let q = h.hit.crit_on_hit();
                     ((1. - q) * base + q * crit).clamp(0., 1.)
                 })
                 .sum::<f64>()
