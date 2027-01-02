@@ -453,12 +453,16 @@ fn wegame_variant_headers_distinguish_ward_block_and_catalysts() {
 #[test]
 fn wegame_disambiguates_armour_by_local_rolls_and_quality() {
     let (pack, zh, dec) = &*DATA;
-    let input = r#"{"format":"wegame","version":1,"role":{"level":90},
-        "equipments":[{"inventoryId":"BodyArmour","baseType":"符文献祭盛装",
-        "properties":[{"type":6,"values":[["+20%",1]]},{"type":17,"values":[["979",1]]},
-                      {"type":18,"values":[["303",1]]}],
-        "explicitMods":["+150 点闪避值","+47 能量护盾上限","护甲、闪避和能量护盾提高 105%"]}]}"#;
-    let imp = import_wegame_json(input, pack, Some(zh), dec).unwrap();
+    let import = |evasion, sockets: &[serde_json::Value]| {
+        let input = serde_json::json!({"format":"wegame","version":1,"role":{"level":90},
+            "equipments":[{"inventoryId":"BodyArmour","baseType":"符文献祭盛装",
+            "socketedItems": sockets,
+            "properties":[{"type":6,"values":[["+20%",1]]},{"type":17,"values":[[evasion,1]]},
+                          {"type":18,"values":[["303",1]]}],
+            "explicitMods":["+150 点闪避值","+47 能量护盾上限","护甲、闪避和能量护盾提高 105%"]}]});
+        import_wegame_json(&input.to_string(), pack, Some(zh), dec).unwrap()
+    };
+    let imp = import("979", &[]);
     let id = &imp.build.equipped_bases[0].1;
     assert!(id.ends_with("FourBodyStrDexInt2Verisium3"));
     assert!(
@@ -467,7 +471,9 @@ fn wegame_disambiguates_armour_by_local_rolls_and_quality() {
             .iter()
             .all(|p| &p.provenance.entity_id == id)
     );
-    let bad = import_wegame_json(&input.replace("979", "900"), pack, Some(zh), dec).unwrap();
+    // Discard the whole item, including a jewel that only contributes its base.
+    let bad = import("900", &[serde_json::json!({"baseType":"Ruby"})]);
+    assert_eq!(bad.summary.decoded_item_packets, 0);
     assert!(bad.build.equipped_bases.is_empty());
     assert!(bad.build.packets.is_empty());
     assert_eq!(

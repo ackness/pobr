@@ -954,6 +954,7 @@ pub fn import_wegame_json(
         let utility = matches!(slot, SlotKind::Flask | SlotKind::Charm);
 
         let item_start = build.packets.len();
+        let decoded_start = import.decoded;
         let anoint_start = build.allocated_passives.len();
         let mut runes = Vec::new();
         for (si, sub) in array_field(item, "socketedItems").iter().enumerate() {
@@ -1087,7 +1088,7 @@ pub fn import_wegame_json(
                 base_name,
                 "ambiguous_base_item",
             );
-            import.decoded -= build.packets.len() - item_start;
+            import.decoded = decoded_start;
             build.packets.truncate(item_start);
             build.allocated_passives.truncate(anoint_start);
             continue;
