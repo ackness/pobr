@@ -22,6 +22,7 @@ mod actors;
 mod ailments;
 pub(crate) mod buffs;
 mod charges;
+mod events;
 mod flasks;
 mod hit;
 pub use flasks::{CharmEvent, FlaskReport};
@@ -58,6 +59,12 @@ pub const SERVER_TICK_S: f64 = 0.033;
 #[inline]
 pub(super) fn is_pos_finite(v: f64) -> bool {
     v.is_finite() && v > 0.
+}
+
+fn put_positive(out: &mut BTreeMap<String, f64>, name: &str, value: f64) {
+    if value > 0. {
+        out.insert(name.into(), value);
+    }
 }
 
 /// The client's rarity modifiers reduce curses, exposures and slows independently.
@@ -1118,14 +1125,12 @@ fn settle_barrage_and_ash(
     if snap.barrage_repeats > 0. || all_exerted {
         snap.conditions.insert(ConditionKey::EmpoweredAttack);
     }
-    if build.can_hit() && !snap.inhibited {
-        let ash = actors
-            .mods
-            .view(TargetSel::Player, snap)
-            .base(ModKey::CoverInAshDuration, ctx);
-        if ash > 0. && snap.after_hit(ash * snap.debuff_duration) {
-            snap.conditions.insert(ConditionKey::EnemyCoveredInAsh);
-        }
+    if build.can_hit()
+        && !snap.inhibited
+        && let Some(duration) = actors.mods.view(TargetSel::Player, snap).ash_duration(ctx)
+        && snap.after_hit(duration)
+    {
+        snap.conditions.insert(ConditionKey::EnemyCoveredInAsh);
     }
 }
 

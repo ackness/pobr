@@ -1,5 +1,5 @@
 //! A launch can produce several projectiles without hitting one target several times.
-use super::{AggMode, ModKey as K, ModView, TagMask as T, eval_tags};
+use super::{AggMode, ModKey as K, ModView, TagMask as T, eval_tags, put_positive};
 
 use crate::{CoverageGate, ProjectileStat as P, ScenarioInput, resolve::UnsupLog};
 use serde::{Deserialize, Serialize};
@@ -253,11 +253,5 @@ impl ModView<'_> {
         if can_fork && (fork > 0. || path.forked || extra_fork > 0.) {
             put_positive(out, "projectiles_per_fork", 2. + chance(P::ExtraFork));
         }
-    }
-}
-
-fn put_positive(out: &mut BTreeMap<String, f64>, name: &str, value: f64) {
-    if value > 0. {
-        out.insert(name.into(), value);
     }
 }
